@@ -4,6 +4,31 @@ All notable changes to LunarPhaseORM are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). While the version is below 1.0, minor releases (0.x.0) may contain breaking changes.
 
+## [Unreleased]
+
+### Security
+
+- Upgraded `pyo3` from 0.22.6 to 0.30.1, which fixes RUSTSEC-2025-0020 (buffer overflow risk in `PyString::from_object`, affecting pyo3 < 0.24.1).
+
+### Changed
+
+- Linux wheels target manylinux2014 (glibc 2.17). Since 0.1.3 the x86_64 wheel required glibc 2.34 or newer. Older distributions (Ubuntu 20.04, Debian 11, Amazon Linux 2, RHEL 8) therefore fell back to the source distribution and needed a Rust toolchain to install.
+
+### Added
+
+- `mysql` and `postgres` extras, e.g. `pip install "lunarphase-orm[postgres]"`. The `mysql` extra also installs `cryptography`, which MySQL 8's default authentication needs without TLS. Missing-driver errors now point to these extras.
+
+### Removed
+
+- The unused `pydantic` dependency.
+
+### CI
+
+- Integration tests against live MySQL 8.4 and PostgreSQL 17 servers.
+- The release workflow works on current GitHub runners: Python 3.9 is no longer available on `ubuntu-latest`, and the `macos-14` image was retired.
+- Before publishing, the release workflow checks every distribution with `twine check` and installs the Linux wheel on Debian 11 for a smoke test.
+- Publishing uses PyPI trusted publishing instead of an API token.
+
 ## [0.2.0] - 2026-11-30
 
 This release fixes the problems found in an audit of 0.1.4. Several documented features did not work (eager loading, auto-batching, atomic Unit of Work commits, the migration CLI), and some bugs silently lost data or produced invalid SQL. Fixing them required breaking changes; see **Upgrading from 0.1.x** below.
@@ -145,6 +170,7 @@ This release fixes the problems found in an audit of 0.1.4. Several documented f
 - Benchmarking suite.
 - GitHub Actions workflows for CI and PyPI publishing.
 
+[Unreleased]: https://github.com/LunarPy-Labs/LunarPhaseORM/compare/v0.2.0...HEAD
 [0.2.0]: https://github.com/LunarPy-Labs/LunarPhaseORM/compare/v0.1.4...v0.2.0
 [0.1.4]: https://github.com/LunarPy-Labs/LunarPhaseORM/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/LunarPy-Labs/LunarPhaseORM/compare/v0.1.2...v0.1.3
