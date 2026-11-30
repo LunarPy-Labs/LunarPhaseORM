@@ -1,32 +1,32 @@
 use pyo3::prelude::*;
-use pyo3::sync::GILOnceCell;
-use pyo3::types::{PyBool, PyBytes, PyDict, PyFloat, PyLong, PyString};
+use pyo3::sync::PyOnceLock;
+use pyo3::types::{PyBool, PyBytes, PyDict, PyFloat, PyInt, PyString};
 use rustc_hash::FxHashMap;
 use std::time::Instant;
 
-static DEEPCOPY: GILOnceCell<PyObject> = GILOnceCell::new();
+static DEEPCOPY: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
 
 /// Snapshot value for `value`: immutable primitives are shared, anything else
 /// (dict, list, custom objects...) is deep-copied so in-place mutation of the
 /// current value shows up as a change.
-fn snapshot_copy(py: Python<'_>, value: &Bound<'_, PyAny>) -> PyResult<PyObject> {
+fn snapshot_copy(py: Python<'_>, value: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
     if value.is_none()
         || value.is_exact_instance_of::<PyString>()
-        || value.is_exact_instance_of::<PyLong>()
+        || value.is_exact_instance_of::<PyInt>()
         || value.is_exact_instance_of::<PyBool>()
         || value.is_exact_instance_of::<PyFloat>()
         || value.is_exact_instance_of::<PyBytes>()
     {
         return Ok(value.clone().unbind());
     }
-    let deepcopy = DEEPCOPY.get_or_try_init(py, || -> PyResult<PyObject> {
-        Ok(py.import_bound("copy")?.getattr("deepcopy")?.unbind())
+    let deepcopy = DEEPCOPY.get_or_try_init(py, || -> PyResult<Py<PyAny>> {
+        Ok(py.import("copy")?.getattr("deepcopy")?.unbind())
     })?;
     deepcopy.call1(py, (value.clone(),))
 }
 
 /// Python `!=` semantics: a missing snapshot or a failing comparison counts as changed.
-fn differs(py: Python<'_>, snapshot: &Option<PyObject>, current: &PyObject) -> bool {
+fn differs(py: Python<'_>, snapshot: &Option<Py<PyAny>>, current: &Py<PyAny>) -> bool {
     match snapshot {
         None => true,
         Some(snap) => {
@@ -44,8 +44,8 @@ fn differs(py: Python<'_>, snapshot: &Option<PyObject>, current: &PyObject) -> b
 struct FieldEntry {
     name: String,
     /// `None` when the field did not exist when the snapshot was taken.
-    snapshot: Option<PyObject>,
-    current: PyObject,
+    snapshot: Option<Py<PyAny>>,
+    current: Py<PyAny>,
 }
 
 /// Dirty tracker with the same semantics as the Python `PyStateTracker`.
@@ -107,7 +107,7 @@ impl StateTracker {
         Ok(())
     }
 
-    pub fn get_field(&self, py: Python<'_>, field: &str) -> PyObject {
+    pub fn get_field(&self, py: Python<'_>, field: &str) -> Py<PyAny> {
         match self.index.get(field) {
             Some(&i) => self.entries[i].current.clone_ref(py),
             None => py.None(),
@@ -129,7 +129,7 @@ impl StateTracker {
     }
 
     pub fn get_dirty_changes<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
-        let dict = PyDict::new_bound(py);
+        let dict = PyDict::new(py);
         for e in &self.entries {
             if differs(py, &e.snapshot, &e.current) {
                 dict.set_item(&e.name, e.current.clone_ref(py))?;
@@ -147,7 +147,7 @@ impl StateTracker {
     }
 
     pub fn get_current_dict<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
-        let dict = PyDict::new_bound(py);
+        let dict = PyDict::new(py);
         for e in &self.entries {
             dict.set_item(&e.name, e.current.clone_ref(py))?;
         }
@@ -155,7 +155,7 @@ impl StateTracker {
     }
 
     pub fn get_snapshot_dict<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyDict>> {
-        let dict = PyDict::new_bound(py);
+        let dict = PyDict::new(py);
         for e in &self.entries {
             if let Some(snap) = &e.snapshot {
                 dict.set_item(&e.name, snap.clone_ref(py))?;

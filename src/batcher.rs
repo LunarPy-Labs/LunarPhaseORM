@@ -67,7 +67,7 @@ impl BatchAggregator {
 
     /// Returns deduplicated keys as a PyList constructed directly in Rust
     pub fn get_keys<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
-        let list = PyList::empty_bound(py);
+        let list = PyList::empty(py);
         for k in &self.int_keys {
             list.append(k)?;
         }

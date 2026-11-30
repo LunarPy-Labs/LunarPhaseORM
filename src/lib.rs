@@ -1,7 +1,3 @@
-// pyo3 0.22's #[pymethods] expansion trips this lint on every PyResult-returning
-// method (a false positive with current clippy); revisit after upgrading pyo3.
-#![allow(clippy::useless_conversion)]
-
 mod batcher;
 mod compiler;
 mod migration_diff;
