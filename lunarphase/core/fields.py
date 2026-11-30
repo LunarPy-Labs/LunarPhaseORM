@@ -3,14 +3,17 @@ import json
 from datetime import date, datetime
 from typing import Any, Optional
 
-from lunarphase.core.ast import ColumnRef, Literal, BinaryOp
+from lunarphase.core.ast import ASTNode, ColumnRef, Comparable
 
 # Defaults of these types are deep-copied per instance so instances never share
 # (and silently mutate) the same container.
 _MUTABLE_DEFAULT_TYPES = (dict, list, set, bytearray)
 
 
-class FieldDescriptor:
+class FieldDescriptor(Comparable):
+    """A model column. Comparison operators build query conditions
+    (``User.age > 18``); see ``lunarphase.core.ast.Comparable``."""
+
     def __init__(
         self,
         name: Optional[str] = None,
@@ -66,44 +69,13 @@ class FieldDescriptor:
         """Column type used in generated DDL for ``dialect``."""
         return self.data_type
 
-    # Operator overloading for AST query generation
+    # Query expressions
     def _col_ref(self) -> ColumnRef:
         table_name = getattr(self.owner_class, "__tablename__", None) if self.owner_class else None
         return ColumnRef(self.name, table_name, field=self)
 
-    def __eq__(self, other: Any) -> BinaryOp:
-        if other is None:
-            return BinaryOp(self._col_ref(), "IS", Literal(None))
-        return BinaryOp(self._col_ref(), "=", Literal(other))
-
-    def __ne__(self, other: Any) -> BinaryOp:
-        if other is None:
-            return BinaryOp(self._col_ref(), "IS NOT", Literal(None))
-        return BinaryOp(self._col_ref(), "!=", Literal(other))
-
-    def __lt__(self, other: Any) -> BinaryOp:
-        return BinaryOp(self._col_ref(), "<", Literal(other))
-
-    def __le__(self, other: Any) -> BinaryOp:
-        return BinaryOp(self._col_ref(), "<=", Literal(other))
-
-    def __gt__(self, other: Any) -> BinaryOp:
-        return BinaryOp(self._col_ref(), ">", Literal(other))
-
-    def __ge__(self, other: Any) -> BinaryOp:
-        return BinaryOp(self._col_ref(), ">=", Literal(other))
-
-    def in_(self, values: list) -> BinaryOp:
-        return BinaryOp(self._col_ref(), "IN", Literal(values))
-
-    def like(self, pattern: str) -> BinaryOp:
-        return BinaryOp(self._col_ref(), "LIKE", Literal(pattern))
-
-    def is_null(self) -> BinaryOp:
-        return BinaryOp(self._col_ref(), "IS", Literal(None))
-
-    def is_not_null(self) -> BinaryOp:
-        return BinaryOp(self._col_ref(), "IS NOT", Literal(None))
+    def _operand(self) -> ASTNode:
+        return self._col_ref()
 
 
 class PrimaryKeyField(FieldDescriptor):

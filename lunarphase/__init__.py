@@ -15,6 +15,7 @@ from lunarphase.core.fields import (
     DateTimeField,
     JSONField,
 )
+from lunarphase.core.ast import Count, Sum, Avg, Min, Max, Raw, and_, or_, not_
 from lunarphase.core.relations import HasMany, BelongsTo, HasOne
 from lunarphase.core.uow import UnitOfWork, IdentityMap
 from lunarphase.db.engine import create_engine, set_engine, get_engine, SQLiteEngine, MySQLEngine, PostgresEngine
@@ -34,6 +35,15 @@ __all__ = [
     "BooleanField",
     "DateTimeField",
     "JSONField",
+    "Count",
+    "Sum",
+    "Avg",
+    "Min",
+    "Max",
+    "Raw",
+    "and_",
+    "or_",
+    "not_",
     "HasMany",
     "BelongsTo",
     "HasOne",

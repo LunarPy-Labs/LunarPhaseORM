@@ -222,3 +222,47 @@ async def test_alter_table_migration_runs_on_server(db):
     assert (await MigrationDiff.generate_diff([LvAlter]))[0] == []
     for sql in downgrade:
         await db.execute(sql)
+
+
+@pytest.mark.asyncio
+async def test_phase7_queries_on_server(db):
+    from lunarphase import Count, Raw
+
+    authors = await LvAuthor.bulk_create([{"name": n, "active": n != "Cy"} for n in ("Ada", "Bob", "Cy")])
+    if db.dialect == "mysql":
+        assert all(a.id is None for a in authors)  # MySQL cannot return generated ids
+    else:
+        assert [a.id for a in authors] == sorted(a.id for a in authors) and authors[0].id is not None
+    ids = {a.name: a.id for a in await LvAuthor.all()}
+    await LvPost.bulk_create([
+        {"title": "a1", "author_id": ids["Ada"]},
+        {"title": "a2", "author_id": ids["Ada"]},
+        {"title": "b1", "author_id": ids["Bob"]},
+    ])
+
+    # OR / NOT
+    assert await LvAuthor.where((LvAuthor.name == "Ada") | (LvAuthor.name == "Cy")).count() == 2
+    assert await LvAuthor.where(~(LvAuthor.active == True)).count() == 1  # noqa: E712
+    assert await LvAuthor.where(name="Ada").or_where(name="Bob").count() == 2
+
+    # Aggregates and grouping (drivers may return Decimal for SUM/AVG)
+    rows = await (
+        LvPost.query().group_by(LvPost.author_id).having(Count() > 1).values(LvPost.author_id, Count())
+    )
+    assert [(r["author_id"], int(r["count"])) for r in rows] == [(ids["Ada"], 2)]
+    assert int(await LvPost.query().sum(LvPost.author_id)) == 2 * ids["Ada"] + ids["Bob"]
+    assert await LvPost.query().group_by("author_id").count() == 2
+    assert await LvAuthor.query().select("active").distinct().count() == 2
+
+    # Subquery, raw condition, raw query
+    with_posts = LvAuthor.where(LvAuthor.id.in_(LvPost.query().select(LvPost.author_id)))
+    assert sorted(a.name for a in await with_posts.all()) == ["Ada", "Bob"]
+    assert await LvAuthor.where(Raw("lower(name) = ?", "cy")).count() == 1
+    raw_rows = await LvAuthor.raw("SELECT * FROM lv_authors WHERE name = ?", ["Bob"])
+    assert [r.id for r in raw_rows] == [ids["Bob"]]
+
+    # Bulk update / delete return affected row counts on every driver
+    assert await LvPost.where(author_id=ids["Ada"]).update(title="ada post") == 2
+    assert await LvPost.where(title="ada post").count() == 2
+    assert await LvPost.where(LvPost.author_id == ids["Bob"]).delete() == 1
+    assert await LvPost.query().count() == 2

@@ -3,10 +3,23 @@ from __future__ import annotations
 import math
 import operator
 import re
-from typing import TYPE_CHECKING, Any, Generic, List, Optional, Tuple, Type, TypeVar
+from typing import TYPE_CHECKING, Any, Dict, Generic, List, Optional, Tuple, Type, TypeVar, Union
 
 from lunarphase._rust import rust_attr
-from lunarphase.core.ast import BinaryOp, ColumnRef, Literal
+from lunarphase.core.ast import (
+    Aggregate,
+    Arithmetic,
+    ASTNode,
+    BinaryOp,
+    BooleanOp,
+    ColumnRef,
+    Condition,
+    Literal,
+    NotOp,
+    Raw,
+    Subquery,
+    as_operand,
+)
 from lunarphase.core.fields import FieldDescriptor
 from lunarphase.core.uow import current_unit_of_work
 from lunarphase.db.engine import get_engine
@@ -27,10 +40,14 @@ _BARE_NAME_RE = re.compile(rf"^{_NAME}$")
 _COLUMN_RE = re.compile(rf"^{_NAME}(?:\.{_NAME}){{0,2}}$")
 # same, plus * and table.*
 _SELECT_RE = re.compile(rf"^(?:{_NAME}\.){{0,2}}(?:{_NAME}|\*)$")
-_OPERATORS = {"=", "!=", "<>", "<", "<=", ">", ">=", "IN", "NOT IN", "LIKE", "NOT LIKE", "IS", "IS NOT"}
+_OPERATORS = {
+    "=", "!=", "<>", "<", "<=", ">", ">=", "IN", "NOT IN", "LIKE", "NOT LIKE", "IS", "IS NOT", "BETWEEN",
+}
 _JOIN_TYPES = {"INNER", "LEFT", "LEFT OUTER", "RIGHT", "RIGHT OUTER", "FULL", "FULL OUTER", "CROSS"}
 # Largest LIMIT each dialect accepts, used when only OFFSET is given.
 _NO_LIMIT = {"sqlite": "-1", "mysql": "18446744073709551615"}
+
+SelectItem = Union[str, Aggregate]
 
 
 def _check_name(name: Any, pattern: "re.Pattern[str]", what: str) -> str:
@@ -57,6 +74,26 @@ def _non_negative_int(value: Any, what: str) -> int:
     return number
 
 
+def _rowcount(result: Any) -> int:
+    """Affected rows from engine.execute(): an int (SQLite, MySQL) or a
+    Postgres status string such as 'UPDATE 3'."""
+    if isinstance(result, int):
+        return result
+    if isinstance(result, str) and result.split() and result.split()[-1].isdigit():
+        return int(result.split()[-1])
+    return 0
+
+
+class _Ctx:
+    """Compilation state: target dialect and the bound parameters, in order."""
+
+    __slots__ = ("dialect", "params")
+
+    def __init__(self, dialect: str):
+        self.dialect = dialect
+        self.params: List[Any] = []
+
+
 class QueryBuilder(Generic[T]):
     """Fluent SELECT builder.
 
@@ -67,11 +104,13 @@ class QueryBuilder(Generic[T]):
     def __init__(self, model_cls: Type[T]):
         self.model_cls = model_cls
         self.table_name = getattr(model_cls, "__tablename__", model_cls.__name__.lower())
-        self._columns: List[str] = []
-        # (sql column, operator, value, field used for parameter conversion)
-        self._wheres: List[Tuple[str, str, Any, Optional[FieldDescriptor]]] = []
-        self._joins: List[Tuple[str, str, str]] = []  # (join_type, table, condition)
-        self._order_bys: List[Tuple[str, str]] = []  # (col, dir)
+        self._columns: List[SelectItem] = []
+        self._distinct = False
+        self._where: Optional[Condition] = None
+        self._joins: List[Tuple[str, str, Union[str, Condition]]] = []  # (join_type, table, on)
+        self._group_bys: List[str] = []
+        self._having: Optional[Condition] = None
+        self._order_bys: List[Tuple[SelectItem, str]] = []  # (col, dir)
         self._limit: Optional[int] = None
         self._offset: Optional[int] = None
         self._with_relations: List[str] = []
@@ -80,37 +119,86 @@ class QueryBuilder(Generic[T]):
         clone = self.__class__.__new__(self.__class__)
         clone.__dict__.update(self.__dict__)
         clone._columns = list(self._columns)
-        clone._wheres = list(self._wheres)
         clone._joins = list(self._joins)
+        clone._group_bys = list(self._group_bys)
         clone._order_bys = list(self._order_bys)
         clone._with_relations = list(self._with_relations)
         return clone
 
+    # ------------------------------------------------------------------
+    # Building
+    # ------------------------------------------------------------------
     def select(self, *fields: Any) -> "QueryBuilder[T]":
+        """Columns (names or fields) and aggregates (``Sum(Order.total)``) to select."""
         q = self._clone()
-        q._columns.extend(_column_sql(f, _SELECT_RE) for f in fields)
+        for item in fields:
+            if isinstance(item, Aggregate):
+                self._dry_compile(lambda ctx: q._sql_aggregate(item, ctx))
+                q._columns.append(item)
+            else:
+                q._columns.append(_column_sql(item, _SELECT_RE))
         return q
 
-    def where(self, *conditions: Any, **kwargs: Any) -> "QueryBuilder[T]":
+    def distinct(self, enabled: bool = True) -> "QueryBuilder[T]":
         q = self._clone()
+        q._distinct = bool(enabled)
+        return q
+
+    def _conditions(self, conditions: Tuple[Any, ...], kwargs: Dict[str, Any]) -> Optional[Condition]:
+        conds: List[Condition] = []
         for cond in conditions:
-            if not isinstance(cond, BinaryOp) or not isinstance(cond.left, ColumnRef):
+            if not isinstance(cond, Condition):
                 raise TypeError(
-                    f"where() expects expressions such as User.age > 18, got {cond!r}"
+                    f"Expected a condition such as User.age > 18, got {cond!r}"
                 )
-            op = cond.op.upper()
-            if op not in _OPERATORS:
-                raise ValueError(f"Unsupported operator: {cond.op!r}")
-            col = _check_name(cond.left.full_name(), _COLUMN_RE, "column name")
-            val = cond.right.value if isinstance(cond.right, Literal) else cond.right
-            q._wheres.append((col, op, val, cond.left.field))
-        model_fields = getattr(q.model_cls, "_fields", {})
+            conds.append(cond)
+        model_fields = getattr(self.model_cls, "_fields", {})
         for key, val in kwargs.items():
             op = "="
             if key.endswith("__in"):
                 key, op = key[:-4], "IN"
+                val = list(val) if not isinstance(val, (str, bytes)) and hasattr(val, "__iter__") else val
             _check_name(key, _BARE_NAME_RE, "column name")
-            q._wheres.append((f"{q.table_name}.{key}", op, val, model_fields.get(key)))
+            conds.append(BinaryOp(ColumnRef(key, self.table_name, model_fields.get(key)), op, Literal(val)))
+        if not conds:
+            return None
+        combined = conds[0] if len(conds) == 1 else BooleanOp("AND", conds)
+        # Validate now (column names, operators, values) so mistakes surface at
+        # the call site rather than when the query runs.
+        self._dry_compile(lambda ctx: self._sql_condition(combined, ctx))
+        return combined
+
+    def where(self, *conditions: Any, **kwargs: Any) -> "QueryBuilder[T]":
+        """Add conditions, ANDed with the existing ones.
+
+        Accepts expressions (``User.age > 18``, ``(a) | (b)``, ``~cond``,
+        ``Raw(...)``) and ``column=value`` / ``column__in=[...]`` keywords.
+        """
+        new = self._conditions(conditions, kwargs)
+        q = self._clone()
+        if new is not None:
+            q._where = new if q._where is None else BooleanOp("AND", [q._where, new])
+        return q
+
+    def or_where(self, *conditions: Any, **kwargs: Any) -> "QueryBuilder[T]":
+        """``(existing conditions) OR (new conditions)``; the new ones are ANDed together."""
+        new = self._conditions(conditions, kwargs)
+        q = self._clone()
+        if new is not None:
+            q._where = new if q._where is None else BooleanOp("OR", [q._where, new])
+        return q
+
+    def group_by(self, *fields: Any) -> "QueryBuilder[T]":
+        q = self._clone()
+        q._group_bys.extend(_column_sql(f) for f in fields)
+        return q
+
+    def having(self, *conditions: Any, **kwargs: Any) -> "QueryBuilder[T]":
+        """Filter groups, e.g. ``.having(Sum(Order.total) > 100)``."""
+        new = self._conditions(conditions, kwargs)
+        q = self._clone()
+        if new is not None:
+            q._having = new if q._having is None else BooleanOp("AND", [q._having, new])
         return q
 
     def limit(self, count: int) -> "QueryBuilder[T]":
@@ -128,17 +216,26 @@ class QueryBuilder(Generic[T]):
         if direction_sql not in ("ASC", "DESC"):
             raise ValueError(f"order_by direction must be 'asc' or 'desc', got {direction!r}")
         q = self._clone()
-        q._order_bys.append((_column_sql(field), direction_sql))
+        if isinstance(field, Aggregate):
+            self._dry_compile(lambda ctx: q._sql_aggregate(field, ctx))
+            q._order_bys.append((field, direction_sql))
+        else:
+            q._order_bys.append((_column_sql(field), direction_sql))
         return q
 
-    def join(self, target_model: Type[Any], on: str, join_type: str = "INNER") -> "QueryBuilder[T]":
+    def join(self, target_model: Type[Any], on: Any, join_type: str = "INNER") -> "QueryBuilder[T]":
         """Join another model's table.
 
-        ``on`` is inserted verbatim as SQL; never build it from user input.
+        ``on`` is a condition (``Post.author_id == Author.id``) or a raw SQL
+        string; raw strings are inserted verbatim, never build them from user input.
         """
         join_sql = " ".join(join_type.upper().split()) if isinstance(join_type, str) else None
         if join_sql not in _JOIN_TYPES:
             raise ValueError(f"Unsupported join type: {join_type!r}")
+        if isinstance(on, Condition):
+            self._dry_compile(lambda ctx: self._sql_condition(on, ctx))
+        elif not isinstance(on, str):
+            raise TypeError(f"join() 'on' must be a condition or an SQL string, got {on!r}")
         target_table = getattr(target_model, "__tablename__", target_model.__name__.lower())
         q = self._clone()
         q._joins.append((join_sql, target_table, on))
@@ -156,65 +253,133 @@ class QueryBuilder(Generic[T]):
     # ------------------------------------------------------------------
     # Compilation
     # ------------------------------------------------------------------
-    def _compile_where(self, dialect: str) -> Tuple[List[str], List[Any]]:
-        clauses: List[str] = []
-        params: List[Any] = []
-        for col, op, val, field in self._wheres:
-            convert = field is not None and op not in ("LIKE", "NOT LIKE")
+    @staticmethod
+    def _dry_compile(compile_fn) -> None:
+        compile_fn(_Ctx("sqlite"))
 
-            def to_param(value: Any) -> Any:
-                return field.to_db(value, dialect) if convert else value
+    def _sql_aggregate(self, agg: Aggregate, ctx: _Ctx) -> str:
+        if agg.column is None:
+            inner = "*"
+        elif isinstance(agg.column, FieldDescriptor):
+            inner = agg.column._col_ref().full_name()
+        elif isinstance(agg.column, str):
+            inner = _check_name(agg.column, _COLUMN_RE, "column name")
+        else:
+            raise TypeError(f"Aggregate column must be a field or column name, got {agg.column!r}")
+        return f"{agg.func}({'DISTINCT ' if agg.distinct else ''}{inner})"
 
-            if val is None and op in ("=", "IS"):
-                clauses.append(f"{col} IS NULL")
-            elif val is None and op in ("!=", "<>", "IS NOT"):
-                clauses.append(f"{col} IS NOT NULL")
-            elif op in ("IN", "NOT IN"):
-                if isinstance(val, (str, bytes)) or not hasattr(val, "__iter__"):
-                    raise TypeError(f"{op} expects a list of values for {col}, got {val!r}")
-                values = list(val)
-                if not values:
-                    # "x IN ()" is a syntax error on Postgres/MySQL.
-                    clauses.append("1 = 0" if op == "IN" else "1 = 1")
-                    continue
-                clauses.append(f"{col} {op} ({', '.join(['?'] * len(values))})")
-                params.extend(to_param(v) for v in values)
-            else:
-                clauses.append(f"{col} {op} ?")
-                params.append(to_param(val))
-        return clauses, params
+    def _sql_operand(self, node: ASTNode, ctx: _Ctx, field: Optional[FieldDescriptor] = None) -> str:
+        if isinstance(node, ColumnRef):
+            return _check_name(node.full_name(), _COLUMN_RE, "column name")
+        if isinstance(node, Literal):
+            ctx.params.append(field.to_db(node.value, ctx.dialect) if field is not None else node.value)
+            return "?"
+        if isinstance(node, Aggregate):
+            return self._sql_aggregate(node, ctx)
+        if isinstance(node, Arithmetic):
+            left = self._sql_operand(node.left, ctx)
+            right = self._sql_operand(node.right, ctx)
+            return f"({left} {node.op} {right})"
+        if isinstance(node, Subquery):
+            return f"({node.query._sql_select(ctx)})"
+        raise TypeError(f"Unsupported expression: {node!r}")
 
-    def _compile_from(self, dialect: str) -> Tuple[str, List[Any]]:
-        sql = f" FROM {self.table_name}"
-        for jtype, jtable, jcond in self._joins:
-            sql += f" {jtype} JOIN {jtable} ON {jcond}"
-        clauses, params = self._compile_where(dialect)
-        if clauses:
-            sql += " WHERE " + " AND ".join(clauses)
-        return sql, params
+    def _sql_condition(self, node: Condition, ctx: _Ctx, nested: bool = False) -> str:
+        if isinstance(node, BooleanOp):
+            sql = f" {node.op} ".join(self._sql_condition(c, ctx, nested=True) for c in node.conditions)
+            return f"({sql})" if nested and len(node.conditions) > 1 else sql
+        if isinstance(node, NotOp):
+            return f"NOT ({self._sql_condition(node.condition, ctx)})"
+        if isinstance(node, Raw):
+            ctx.params.extend(node.params)
+            return f"({node.sql})"
+        if isinstance(node, BinaryOp):
+            return self._sql_comparison(node, ctx)
+        raise TypeError(f"Unsupported condition: {node!r}")
 
-    def _compile_sql(self) -> Tuple[str, List[Any]]:
-        dialect = get_engine().dialect
+    def _sql_comparison(self, node: BinaryOp, ctx: _Ctx) -> str:
+        op = node.op.upper() if isinstance(node.op, str) else node.op
+        if op not in _OPERATORS:
+            raise ValueError(f"Unsupported operator: {node.op!r}")
+        field = node.left.field if isinstance(node.left, ColumnRef) else None
+        convert = field if op not in ("LIKE", "NOT LIKE") else None
+        left = self._sql_operand(node.left, ctx)
+        right = node.right
 
-        if self._columns:
-            cols_str = ", ".join(self._columns)
+        if isinstance(right, Literal) and right.value is None:
+            if op in ("=", "IS"):
+                return f"{left} IS NULL"
+            if op in ("!=", "<>", "IS NOT"):
+                return f"{left} IS NOT NULL"
+
+        if op in ("IN", "NOT IN"):
+            if isinstance(right, Subquery):
+                return f"{left} {op} {self._sql_operand(right, ctx)}"
+            values = right.value if isinstance(right, Literal) else None
+            if isinstance(values, (str, bytes)) or not isinstance(values, (list, tuple, set, frozenset)):
+                raise TypeError(f"{op} expects a list of values or a subquery for {left}, got {values!r}")
+            if not values:
+                # "x IN ()" is a syntax error on Postgres/MySQL.
+                return "1 = 0" if op == "IN" else "1 = 1"
+            placeholders = ", ".join(self._sql_operand(Literal(v), ctx, convert) for v in values)
+            return f"{left} {op} ({placeholders})"
+
+        if op == "BETWEEN":
+            low, high = right.value
+            low_sql = self._sql_operand(Literal(low), ctx, convert)
+            high_sql = self._sql_operand(Literal(high), ctx, convert)
+            return f"{left} BETWEEN {low_sql} AND {high_sql}"
+
+        right_sql = self._sql_operand(right, ctx, convert if isinstance(right, Literal) else None)
+        return f"{left} {op} {right_sql}"
+
+    def _sql_select(self, ctx: _Ctx) -> str:
+        """The full SELECT statement; parameters are appended to ``ctx`` in text order."""
+        columns = [
+            f"{self._sql_aggregate(c, ctx)} AS {c.alias_name}" if isinstance(c, Aggregate) else c
+            for c in self._columns
+        ]
+        if columns:
+            cols_str = ", ".join(columns)
         else:
             # With joins, only the model's own columns are hydrated.
             cols_str = f"{self.table_name}.*" if self._joins else "*"
-        from_sql, params = self._compile_from(dialect)
-        sql = f"SELECT {cols_str}{from_sql}"
+        sql = f"SELECT {'DISTINCT ' if self._distinct else ''}{cols_str} FROM {self.table_name}"
 
+        for jtype, jtable, on in self._joins:
+            on_sql = on if isinstance(on, str) else self._sql_condition(on, ctx)
+            sql += f" {jtype} JOIN {jtable} ON {on_sql}"
+        if self._where is not None:
+            sql += " WHERE " + self._sql_condition(self._where, ctx)
+        if self._group_bys:
+            sql += " GROUP BY " + ", ".join(self._group_bys)
+        if self._having is not None:
+            sql += " HAVING " + self._sql_condition(self._having, ctx)
         if self._order_bys:
-            sql += " ORDER BY " + ", ".join(f"{col} {d}" for col, d in self._order_bys)
+            parts = [
+                f"{self._sql_aggregate(col, ctx) if isinstance(col, Aggregate) else col} {d}"
+                for col, d in self._order_bys
+            ]
+            sql += " ORDER BY " + ", ".join(parts)
 
         if self._limit is not None:
             sql += f" LIMIT {self._limit}"
-        elif self._offset is not None and dialect in _NO_LIMIT:
-            sql += f" LIMIT {_NO_LIMIT[dialect]}"  # OFFSET requires LIMIT there
+        elif self._offset is not None and ctx.dialect in _NO_LIMIT:
+            sql += f" LIMIT {_NO_LIMIT[ctx.dialect]}"  # OFFSET requires LIMIT there
         if self._offset is not None:
             sql += f" OFFSET {self._offset}"
+        return sql
 
-        return sql, params
+    def _compile_sql(self) -> Tuple[str, List[Any]]:
+        ctx = _Ctx(get_engine().dialect)
+        sql = self._sql_select(ctx)
+        return sql, ctx.params
+
+    def _unordered(self) -> "QueryBuilder[T]":
+        q = self._clone()
+        q._order_bys = []
+        q._limit = q._offset = None
+        return q
 
     # ------------------------------------------------------------------
     # Execution
@@ -240,17 +405,60 @@ class QueryBuilder(Generic[T]):
         results = await self.limit(1).all()
         return results[0] if results else None
 
+    async def values(self, *fields: Any) -> List[Dict[str, Any]]:
+        """Run the query and return plain dicts instead of model instances.
+
+        Use it for aggregates and grouped queries; ``fields`` is a shortcut for
+        ``.select(*fields).values()``.
+        """
+        q = self.select(*fields) if fields else self
+        sql, params = q._compile_sql()
+        return await get_engine().fetch_all(sql, tuple(params))
+
     async def count(self) -> int:
         engine = get_engine()
-        from_sql, params = self._compile_from(engine.dialect)
-        row = await engine.fetch_one(f"SELECT COUNT(*) AS cnt{from_sql}", tuple(params))
-        if row:
-            return list(row.values())[0]
-        return 0
+        ctx = _Ctx(engine.dialect)
+        if self._group_bys or self._distinct:
+            # Count result rows (groups / distinct rows), not table rows.
+            inner = self._unordered()
+            if inner._group_bys and not inner._columns:
+                # "SELECT * ... GROUP BY x" is rejected by Postgres and by MySQL's
+                # ONLY_FULL_GROUP_BY mode; the grouping columns identify each group.
+                inner._columns = list(inner._group_bys)
+            sql = f"SELECT COUNT(*) AS cnt FROM ({inner._sql_select(ctx)}) AS lunarphase_count"
+        else:
+            q = self._unordered()
+            q._columns = [Aggregate("COUNT", alias="cnt")]
+            sql = q._sql_select(ctx)
+        row = await engine.fetch_one(sql, tuple(ctx.params))
+        return int(list(row.values())[0]) if row else 0
 
     async def exists(self) -> bool:
         c = await self.count()
         return c > 0
+
+    async def _aggregate_value(self, func: str, column: Any) -> Any:
+        if self._group_bys:
+            raise ValueError(f"{func.lower()}() returns one value; use .values() for grouped aggregates")
+        q = self._unordered()
+        q._columns = []
+        q = q.select(Aggregate(func, column, alias="value"))
+        sql, params = q._compile_sql()
+        row = await get_engine().fetch_one(sql, tuple(params))
+        return row["value"] if row else None
+
+    async def sum(self, column: Any) -> Any:
+        """``SUM(column)`` over the matching rows (``None`` when there are none)."""
+        return await self._aggregate_value("SUM", column)
+
+    async def avg(self, column: Any) -> Any:
+        return await self._aggregate_value("AVG", column)
+
+    async def min(self, column: Any) -> Any:
+        return await self._aggregate_value("MIN", column)
+
+    async def max(self, column: Any) -> Any:
+        return await self._aggregate_value("MAX", column)
 
     async def paginate(self, page: int = 1, per_page: int = 15) -> Tuple[List[T], int, int]:
         per_page = _non_negative_int(per_page, "per_page")
@@ -261,3 +469,52 @@ class QueryBuilder(Generic[T]):
         pages = math.ceil(total / per_page)
         items = await self.limit(per_page).offset((page - 1) * per_page).all()
         return items, total, pages
+
+    # ------------------------------------------------------------------
+    # Bulk writes
+    # ------------------------------------------------------------------
+    def _ensure_plain(self, action: str) -> None:
+        unsupported = [
+            name for name, used in (
+                ("join()", self._joins), ("group_by()", self._group_bys), ("having()", self._having is not None),
+                ("order_by()", self._order_bys), ("limit()", self._limit is not None),
+                ("offset()", self._offset is not None), ("distinct()", self._distinct),
+                ("select()", self._columns),
+            ) if used
+        ]
+        if unsupported:
+            raise ValueError(f"{action}() cannot be combined with {', '.join(unsupported)}")
+
+    async def update(self, **values: Any) -> int:
+        """``UPDATE`` every matching row and return how many rows changed.
+
+        Values may be plain values or expressions such as ``Post.views + 1``.
+        Instances already loaded in memory are not refreshed.
+        """
+        if not values:
+            raise ValueError("update() needs at least one column=value")
+        self._ensure_plain("update")
+        engine = get_engine()
+        ctx = _Ctx(engine.dialect)
+        model_fields = getattr(self.model_cls, "_fields", {})
+        assignments = []
+        for name, value in values.items():
+            _check_name(name, _BARE_NAME_RE, "column name")
+            field = model_fields.get(name)
+            if field is None:
+                raise ValueError(f"{self.model_cls.__name__} has no field {name!r}")
+            assignments.append(f"{name} = {self._sql_operand(as_operand(value), ctx, field)}")
+        sql = f"UPDATE {self.table_name} SET {', '.join(assignments)}"
+        if self._where is not None:
+            sql += " WHERE " + self._sql_condition(self._where, ctx)
+        return _rowcount(await engine.execute(sql, tuple(ctx.params)))
+
+    async def delete(self) -> int:
+        """``DELETE`` every matching row and return how many rows were removed."""
+        self._ensure_plain("delete")
+        engine = get_engine()
+        ctx = _Ctx(engine.dialect)
+        sql = f"DELETE FROM {self.table_name}"
+        if self._where is not None:
+            sql += " WHERE " + self._sql_condition(self._where, ctx)
+        return _rowcount(await engine.execute(sql, tuple(ctx.params)))

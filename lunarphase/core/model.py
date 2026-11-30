@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import copy
-from typing import Any, Callable, Dict, List, Optional, Tuple, Type, TypeVar
+import sqlite3
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple, Type, TypeVar, Union, cast
 
 from lunarphase._rust import rust_attr
 from lunarphase.core.fields import FieldDescriptor, PrimaryKeyField
 from lunarphase.core.state import create_state_tracker
+from lunarphase.core.uow import current_unit_of_work
 from lunarphase.db.engine import DatabaseEngine, get_engine
 from lunarphase.query.builder import QueryBuilder
 
@@ -166,6 +168,72 @@ class Model(metaclass=ModelBase):
         await instance.save()
         return instance
 
+    @classmethod
+    async def raw(cls: Type[M], sql: str, params: Iterable[Any] = ()) -> List[M]:
+        """Run a raw SELECT (``?`` placeholders) and hydrate the rows as instances.
+
+        The SQL text is sent verbatim; pass values through ``params``.
+        """
+        rows = await get_engine().fetch_all(sql, tuple(params))
+        uow = current_unit_of_work()
+        if uow is not None:
+            return [uow._load(cls, row) for row in rows]
+        return [cls.hydrate(row) for row in rows]
+
+    @classmethod
+    async def bulk_create(
+        cls: Type[M],
+        objs: Iterable[Union[M, Dict[str, Any]]],
+        batch_size: Optional[int] = None,
+    ) -> List[M]:
+        """Insert many rows with multi-row ``INSERT`` statements in one transaction.
+
+        Accepts instances or dicts of field values and returns the instances.
+        Generated primary keys are set on PostgreSQL and SQLite (3.35+, older
+        versions insert row by row); MySQL cannot return them, so there the
+        instances keep ``None`` and must be reloaded before ``save()``/``delete()``.
+        Either every object supplies its primary key or none does.
+        """
+        instances = [obj if isinstance(obj, cls) else cls(**cast(Dict[str, Any], obj)) for obj in objs]
+        if not instances:
+            return []
+        engine = get_engine()
+        dialect = engine.dialect
+        pk_name = cls._primary_key_name
+        rows = [inst._state.get_current_dict() for inst in instances]
+        with_pk = [row.get(pk_name) is not None for row in rows]
+        if any(with_pk) and not all(with_pk):
+            raise ValueError("bulk_create(): either all objects or none of them must have a primary key")
+        include_pk = all(with_pk)
+        cols = [c for c in cls._fields if include_pk or c != pk_name]
+        returning = not include_pk and (
+            dialect == "postgres" or (dialect == "sqlite" and sqlite3.sqlite_version_info >= (3, 35))
+        )
+        row_by_row = not cols or (dialect == "sqlite" and not include_pk and not returning)
+        size = batch_size or max(1, 999 // max(1, len(cols)))  # stay under SQLite's parameter limit
+
+        async with engine.transaction():
+            for start in range(0, len(instances), size):
+                chunk = instances[start:start + size]
+                if row_by_row:
+                    for inst in chunk:
+                        await inst._insert(engine)
+                    continue
+                chunk_rows = rows[start:start + size]
+                values_sql = ", ".join(f"({', '.join(['?'] * len(cols))})" for _ in chunk)
+                sql = f"INSERT INTO {cls.__tablename__} ({', '.join(cols)}) VALUES {values_sql}"
+                params = tuple(cls._fields[c].to_db(row[c], dialect) for row in chunk_rows for c in cols)
+                if returning:
+                    returned = await engine.fetch_all(f"{sql} RETURNING {pk_name}", params)
+                    for inst, ret in zip(chunk, returned):
+                        inst._state.set_field(pk_name, ret[pk_name])
+                else:
+                    await engine.execute(sql, params)
+                for inst in chunk:
+                    inst._persisted = True
+                    inst._hydrate_snapshot()
+        return instances
+
     # ------------------------------------------------------------------
     # Persistence
     # ------------------------------------------------------------------
@@ -173,8 +241,15 @@ class Model(metaclass=ModelBase):
         """Primary key identifying the stored row (the saved value if the PK was edited)."""
         pk_name = self._primary_key_name
         if pk_name in self._state.dirty_fields():
-            return self._state.get_snapshot_dict().get(pk_name)
-        return self._state.get_field(pk_name)
+            pk_val = self._state.get_snapshot_dict().get(pk_name)
+        else:
+            pk_val = self._state.get_field(pk_name)
+        if pk_val is None:
+            # e.g. created by bulk_create() on MySQL, which cannot return ids.
+            raise ValueError(
+                f"{type(self).__name__} is stored but has no {pk_name!r} value; reload it from the database first"
+            )
+        return pk_val
 
     async def save(self, engine: Optional[DatabaseEngine] = None) -> bool:
         engine = engine or get_engine()
@@ -237,8 +312,6 @@ class Model(metaclass=ModelBase):
         engine = engine or get_engine()
         pk_name = self._primary_key_name
         pk_val = self._pk_for_where()
-        if pk_val is None:
-            return False
 
         if HAS_RUST_COMPILER:
             sql = _COMPILER.compile_delete(self.__tablename__, pk_name, engine.dialect)

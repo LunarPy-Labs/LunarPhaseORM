@@ -1,8 +1,129 @@
-from typing import Any, List, Optional, Tuple, Dict, Union
+"""Query expression tree.
+
+Columns (FieldDescriptor), aggregates and arithmetic expressions are
+*Comparable*: comparing them builds a ``BinaryOp`` condition. Conditions are
+combined with ``&`` (AND), ``|`` (OR) and ``~`` (NOT); Python's ``and`` /
+``or`` / ``not`` cannot be overloaded, so using them on a condition raises.
+"""
+import copy
+import re
+from typing import Any, Iterable, List, Optional, Sequence, Tuple
+
+_ALIAS_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
 
 class ASTNode:
     """Base class for all Abstract Syntax Tree nodes."""
     pass
+
+
+def _is_subquery(value: Any) -> bool:
+    # Duck-typed to avoid importing QueryBuilder (which imports this module).
+    return hasattr(value, "_sql_select")
+
+
+def _as_list(values: Any) -> Any:
+    """Materialize iterables passed to IN so they can be compiled more than once."""
+    if isinstance(values, (str, bytes)) or not isinstance(values, Iterable):
+        return values  # rejected with a clear error when compiled
+    return list(values)
+
+
+def as_operand(value: Any) -> ASTNode:
+    """Turn a column, expression, subquery or plain value into an operand node."""
+    if isinstance(value, Comparable):
+        return value._operand()
+    if isinstance(value, ASTNode):
+        return value
+    if _is_subquery(value):
+        return Subquery(value)
+    return Literal(value)
+
+
+class Comparable:
+    """Mixin giving SQL comparison and arithmetic operators to an operand."""
+
+    def _operand(self) -> ASTNode:
+        raise NotImplementedError
+
+    def _compare(self, op: str, other: Any) -> "BinaryOp":
+        return BinaryOp(self._operand(), op, as_operand(other))
+
+    def __eq__(self, other: Any) -> "BinaryOp":  # type: ignore[override]
+        if other is None:
+            return BinaryOp(self._operand(), "IS", Literal(None))
+        return self._compare("=", other)
+
+    def __ne__(self, other: Any) -> "BinaryOp":  # type: ignore[override]
+        if other is None:
+            return BinaryOp(self._operand(), "IS NOT", Literal(None))
+        return self._compare("!=", other)
+
+    def __lt__(self, other: Any) -> "BinaryOp":
+        return self._compare("<", other)
+
+    def __le__(self, other: Any) -> "BinaryOp":
+        return self._compare("<=", other)
+
+    def __gt__(self, other: Any) -> "BinaryOp":
+        return self._compare(">", other)
+
+    def __ge__(self, other: Any) -> "BinaryOp":
+        return self._compare(">=", other)
+
+    def in_(self, values: Any) -> "BinaryOp":
+        """``IN`` a list of values or a subquery (``Model.query().select(...)``)."""
+        right = Subquery(values) if _is_subquery(values) else Literal(_as_list(values))
+        return BinaryOp(self._operand(), "IN", right)
+
+    def not_in(self, values: Any) -> "BinaryOp":
+        right = Subquery(values) if _is_subquery(values) else Literal(_as_list(values))
+        return BinaryOp(self._operand(), "NOT IN", right)
+
+    def like(self, pattern: str) -> "BinaryOp":
+        return BinaryOp(self._operand(), "LIKE", Literal(pattern))
+
+    def not_like(self, pattern: str) -> "BinaryOp":
+        return BinaryOp(self._operand(), "NOT LIKE", Literal(pattern))
+
+    def between(self, low: Any, high: Any) -> "BinaryOp":
+        return BinaryOp(self._operand(), "BETWEEN", Literal((low, high)))
+
+    def is_null(self) -> "BinaryOp":
+        return BinaryOp(self._operand(), "IS", Literal(None))
+
+    def is_not_null(self) -> "BinaryOp":
+        return BinaryOp(self._operand(), "IS NOT", Literal(None))
+
+    # Arithmetic, e.g. Post.where(...).update(views=Post.views + 1)
+    def __add__(self, other: Any) -> "Arithmetic":
+        return Arithmetic(self._operand(), "+", as_operand(other))
+
+    def __radd__(self, other: Any) -> "Arithmetic":
+        return Arithmetic(as_operand(other), "+", self._operand())
+
+    def __sub__(self, other: Any) -> "Arithmetic":
+        return Arithmetic(self._operand(), "-", as_operand(other))
+
+    def __rsub__(self, other: Any) -> "Arithmetic":
+        return Arithmetic(as_operand(other), "-", self._operand())
+
+    def __mul__(self, other: Any) -> "Arithmetic":
+        return Arithmetic(self._operand(), "*", as_operand(other))
+
+    def __rmul__(self, other: Any) -> "Arithmetic":
+        return Arithmetic(as_operand(other), "*", self._operand())
+
+    def __truediv__(self, other: Any) -> "Arithmetic":
+        return Arithmetic(self._operand(), "/", as_operand(other))
+
+    def __rtruediv__(self, other: Any) -> "Arithmetic":
+        return Arithmetic(as_operand(other), "/", self._operand())
+
+
+# ---------------------------------------------------------------------------
+# Operands
+# ---------------------------------------------------------------------------
 
 class ColumnRef(ASTNode):
     def __init__(self, column_name: str, table_name: Optional[str] = None, field: Any = None):
@@ -20,6 +141,7 @@ class ColumnRef(ASTNode):
     def __repr__(self) -> str:
         return f"<ColumnRef {self.full_name()}>"
 
+
 class Literal(ASTNode):
     def __init__(self, value: Any):
         self.value = value
@@ -27,7 +149,132 @@ class Literal(ASTNode):
     def __repr__(self) -> str:
         return f"<Literal {self.value!r}>"
 
-class BinaryOp(ASTNode):
+
+class Subquery(ASTNode):
+    """A QueryBuilder used as an operand, e.g. ``User.id.in_(subquery)``."""
+
+    def __init__(self, query: Any):
+        self.query = query
+
+    def __repr__(self) -> str:
+        return f"<Subquery {self.query.model_cls.__name__}>"
+
+
+class Arithmetic(Comparable, ASTNode):
+    OPERATORS = ("+", "-", "*", "/")
+
+    def __init__(self, left: ASTNode, op: str, right: ASTNode):
+        if op not in self.OPERATORS:
+            raise ValueError(f"Unsupported arithmetic operator: {op!r}")
+        self.left = left
+        self.op = op
+        self.right = right
+
+    def _operand(self) -> ASTNode:
+        return self
+
+    def __repr__(self) -> str:
+        return f"<Arithmetic ({self.left} {self.op} {self.right})>"
+
+
+class Aggregate(Comparable, ASTNode):
+    """An aggregate function: usable in ``select()``, ``having()`` and ``order_by()``.
+
+    In ``select()`` it is emitted as ``FUNC(column) AS alias`` so result keys
+    are the same on every database; the default alias is ``func_column``
+    (``count`` for ``Count()``), override it with ``.as_("name")``.
+    """
+
+    FUNCTIONS = ("COUNT", "SUM", "AVG", "MIN", "MAX")
+
+    def __init__(self, func: str, column: Any = None, distinct: bool = False, alias: Optional[str] = None):
+        func = func.upper()
+        if func not in self.FUNCTIONS:
+            raise ValueError(f"Unsupported aggregate function: {func!r}")
+        if column is None and func != "COUNT":
+            raise ValueError(f"{func}() needs a column")
+        self.func = func
+        self.column = column
+        self.distinct = distinct
+        self.alias = None
+        if alias is not None:
+            self._set_alias(alias)
+
+    def _set_alias(self, alias: str) -> None:
+        if not isinstance(alias, str) or not _ALIAS_RE.match(alias):
+            raise ValueError(f"Invalid alias: {alias!r}")
+        self.alias = alias
+
+    def as_(self, alias: str) -> "Aggregate":
+        clone = copy.copy(self)
+        clone._set_alias(alias)
+        return clone
+
+    @property
+    def alias_name(self) -> str:
+        if self.alias:
+            return self.alias
+        if self.column is None:
+            return self.func.lower()
+        name = self.column if isinstance(self.column, str) else getattr(self.column, "name", "")
+        return f"{self.func.lower()}_{str(name).split('.')[-1]}"
+
+    def _operand(self) -> ASTNode:
+        return self
+
+    def __repr__(self) -> str:
+        return f"<Aggregate {self.func}({self.column!r})>"
+
+
+class Count(Aggregate):
+    def __init__(self, column: Any = None, distinct: bool = False):
+        super().__init__("COUNT", column, distinct)
+
+
+class Sum(Aggregate):
+    def __init__(self, column: Any, distinct: bool = False):
+        super().__init__("SUM", column, distinct)
+
+
+class Avg(Aggregate):
+    def __init__(self, column: Any, distinct: bool = False):
+        super().__init__("AVG", column, distinct)
+
+
+class Min(Aggregate):
+    def __init__(self, column: Any):
+        super().__init__("MIN", column)
+
+
+class Max(Aggregate):
+    def __init__(self, column: Any):
+        super().__init__("MAX", column)
+
+
+# ---------------------------------------------------------------------------
+# Conditions
+# ---------------------------------------------------------------------------
+
+class Condition(ASTNode):
+    """A boolean SQL expression; combine with ``&``, ``|`` and ``~``."""
+
+    def __and__(self, other: "Condition") -> "BooleanOp":
+        return BooleanOp("AND", [self, other])
+
+    def __or__(self, other: "Condition") -> "BooleanOp":
+        return BooleanOp("OR", [self, other])
+
+    def __invert__(self) -> "NotOp":
+        return NotOp(self)
+
+    def __bool__(self) -> bool:
+        raise TypeError(
+            "SQL conditions have no truth value. Combine them with & (and), "
+            "| (or) and ~ (not), with parentheses: (User.age > 18) | (User.vip == True)"
+        )
+
+
+class BinaryOp(Condition):
     def __init__(self, left: ASTNode, op: str, right: ASTNode):
         self.left = left
         self.op = op
@@ -36,7 +283,72 @@ class BinaryOp(ASTNode):
     def __repr__(self) -> str:
         return f"<BinaryOp ({self.left} {self.op} {self.right})>"
 
+
+class BooleanOp(Condition):
+    """AND / OR of several conditions (nested ANDs/ORs of the same kind are flattened)."""
+
+    def __init__(self, op: str, conditions: Sequence[Condition]):
+        if op not in ("AND", "OR"):
+            raise ValueError(f"Unsupported boolean operator: {op!r}")
+        flat: List[Condition] = []
+        for cond in conditions:
+            if not isinstance(cond, Condition):
+                raise TypeError(f"{op} expects conditions such as User.age > 18, got {cond!r}")
+            if isinstance(cond, BooleanOp) and cond.op == op:
+                flat.extend(cond.conditions)
+            else:
+                flat.append(cond)
+        if not flat:
+            raise ValueError(f"{op} needs at least one condition")
+        self.op = op
+        self.conditions = flat
+
+    def __repr__(self) -> str:
+        return f"<BooleanOp {self.op} {self.conditions}>"
+
+
+class NotOp(Condition):
+    def __init__(self, condition: Condition):
+        if not isinstance(condition, Condition):
+            raise TypeError(f"NOT expects a condition, got {condition!r}")
+        self.condition = condition
+
+    def __repr__(self) -> str:
+        return f"<NotOp {self.condition}>"
+
+
+class Raw(Condition):
+    """A raw SQL condition with ``?`` placeholders, e.g. ``Raw("lower(name) = ?", "ada")``.
+
+    The SQL text is inserted verbatim (never build it from user input); the
+    parameters are always bound.
+    """
+
+    def __init__(self, sql: str, *params: Any):
+        if not isinstance(sql, str):
+            raise TypeError("Raw() expects an SQL string")
+        self.sql = sql
+        self.params: Tuple[Any, ...] = params
+
+    def __repr__(self) -> str:
+        return f"<Raw {self.sql!r} {self.params!r}>"
+
+
+def and_(*conditions: Condition) -> BooleanOp:
+    return BooleanOp("AND", conditions)
+
+
+def or_(*conditions: Condition) -> BooleanOp:
+    return BooleanOp("OR", conditions)
+
+
+def not_(condition: Condition) -> NotOp:
+    return NotOp(condition)
+
+
 class SelectQuery(ASTNode):
+    """Unused; kept for backwards compatibility."""
+
     def __init__(
         self,
         table_name: str,
