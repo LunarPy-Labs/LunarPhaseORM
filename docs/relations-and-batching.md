@@ -78,19 +78,24 @@ for author in authors:
 
 ### How `DeferredAutoBatcher` Resolves N+1 Queries
 
-LunarPhaseORM uses **Event Loop Micro-Task Deferred Batching**. When accessing `await author.posts` inside a loop, tasks are registered into a micro-task queue via `asyncio.get_running_loop().call_soon()`.
+LunarPhaseORM uses **Event Loop Micro-Task Deferred Batching**. Every relation access that is *pending at the same time* registers its key with the `DeferredAutoBatcher`, which flushes them via `asyncio.get_running_loop().call_soon()` into a single query:
 
 ```python
+import asyncio
+
 async def auto_batching_tutorial():
     authors = await Author.all()
 
-    # Accessing author.posts across loop iterations registers keys into DeferredAutoBatcher.
-    # The event loop micro-task flushes them into a SINGLE query:
-    # SELECT * FROM posts WHERE author_id IN (1, 2, 3, 4, 5...);
-    for author in authors:
-        posts = await author.posts
+    # All accesses start concurrently, so they are flushed into ONE query:
+    # SELECT * FROM posts WHERE posts.author_id IN (?, ?, ?, ...);
+    all_posts = await asyncio.gather(*(author.posts for author in authors))
+    for author, posts in zip(authors, all_posts):
         print(f"Author {author.name} has {len(posts)} posts.")
 ```
+
+> **Sequential loops are not batched.** In `for author in authors: await author.posts`, each `await` finishes before the next key is requested, so there is nothing to coalesce and each iteration runs its own query. Use `asyncio.gather` as above, or eager loading (below).
+
+Batch results are not cached: accessing a relation again runs a new query, so you always see current data.
 
 ---
 
@@ -104,7 +109,9 @@ async def eager_loading_tutorial():
     authors = await Author.with_relations("posts").all()
 
     for author in authors:
-        # Accessing author.posts now reads directly from memory!
-        for post in author.posts:
+        # Still awaited, but served from memory: no query is executed.
+        for post in await author.posts:
             print(f"- {author.name}: {post.title}")
 ```
+
+`with_relations()` works for `HasMany`, `HasOne` and `BelongsTo`, and accepts several names at once (`with_relations("posts", "profile")`). Unknown relation names raise `ValueError`.

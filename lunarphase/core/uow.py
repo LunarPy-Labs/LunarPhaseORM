@@ -1,5 +1,47 @@
-from typing import Any, Dict, List, Optional, Set, Tuple, Type
-from lunarphase.db.engine import get_engine, DatabaseEngine
+import contextvars
+from collections.abc import MutableSet
+from typing import Any, Dict, Iterator, Optional, Tuple, Type
+
+from lunarphase.db.engine import DatabaseEngine, get_engine
+
+_current_uow: "contextvars.ContextVar[Optional[UnitOfWork]]" = contextvars.ContextVar(
+    "lunarphase_current_uow", default=None
+)
+
+
+def current_unit_of_work() -> Optional["UnitOfWork"]:
+    """The UnitOfWork whose ``begin()`` block the current task is running in."""
+    return _current_uow.get()
+
+
+class _OrderedSet(MutableSet):
+    """Insertion-ordered set, so commits write rows in registration order
+    (e.g. a parent row before the child that references it)."""
+
+    def __init__(self):
+        self._items: Dict[Any, None] = {}
+
+    def __contains__(self, item: Any) -> bool:
+        return item in self._items
+
+    def __iter__(self) -> Iterator[Any]:
+        return iter(self._items)
+
+    def __len__(self) -> int:
+        return len(self._items)
+
+    def add(self, item: Any) -> None:
+        self._items[item] = None
+
+    def discard(self, item: Any) -> None:
+        self._items.pop(item, None)
+
+    def clear(self) -> None:
+        self._items.clear()
+
+    def __repr__(self) -> str:
+        return f"{{{', '.join(map(repr, self._items))}}}"
+
 
 class IdentityMap:
     """Identity Map pattern ensuring single in-memory instance per DB row."""
@@ -26,14 +68,34 @@ class IdentityMap:
 
 
 class UnitOfWork:
-    """Unit of Work & Session transaction manager."""
+    """Unit of Work & Session transaction manager.
+
+    Inside ``async with uow.begin():``
+
+    * queries return one shared instance per row (identity map), and
+    * instances loaded there are tracked: if modified, they are saved on commit.
+
+    ``commit()`` writes all inserts, updates and deletes in one database
+    transaction. If it fails, nothing is written and the in-memory objects are
+    restored to their pre-commit state.
+    """
     def __init__(self, engine: Optional[DatabaseEngine] = None):
-        self.engine = engine or get_engine()
+        self._engine = engine
         self.identity_map = IdentityMap()
-        self.new_objects: Set[Any] = set()
-        self.dirty_objects: Set[Any] = set()
-        self.deleted_objects: Set[Any] = set()
+        self.new_objects = _OrderedSet()
+        self.dirty_objects = _OrderedSet()
+        self.deleted_objects = _OrderedSet()
+        self._loaded = _OrderedSet()
         self._in_transaction = False
+
+    @property
+    def engine(self) -> DatabaseEngine:
+        # Resolved lazily so a UnitOfWork can be created before create_engine().
+        return self._engine or get_engine()
+
+    @engine.setter
+    def engine(self, value: Optional[DatabaseEngine]) -> None:
+        self._engine = value
 
     def register_new(self, instance: Any):
         self.new_objects.add(instance)
@@ -46,35 +108,65 @@ class UnitOfWork:
         if instance in self.new_objects:
             self.new_objects.remove(instance)
         else:
+            self.dirty_objects.discard(instance)
             self.deleted_objects.add(instance)
+
+    def _load(self, model_cls: Type[Any], row: Dict[str, Any]) -> Any:
+        """Hydrate a row through the identity map (used by QueryBuilder)."""
+        pk = row.get(model_cls._primary_key_name)
+        instance = self.identity_map.get(model_cls, pk) if pk is not None else None
+        if instance is None:
+            instance = model_cls.hydrate(row)
+            self.identity_map.register(instance)
+        self._loaded.add(instance)
+        return instance
 
     async def commit(self):
         """Flushes all changes atomically."""
-        # Save new objects
-        for obj in list(self.new_objects):
-            await obj.save()
+        engine = self.engine
+        new = list(self.new_objects)
+        deleted = list(self.deleted_objects)
+        skip = set(map(id, new)) | set(map(id, deleted))
+        dirty = [
+            obj for obj in dict.fromkeys([*self.dirty_objects, *self._loaded])
+            if id(obj) not in skip and obj.is_dirty
+        ]
+
+        mementos = [(obj, obj._memento()) for obj in (*new, *dirty, *deleted)]
+        try:
+            async with engine.transaction():
+                for obj in new:
+                    await obj.save(engine=engine)
+                for obj in dirty:
+                    await obj.save(engine=engine)
+                for obj in deleted:
+                    await obj.delete(engine=engine)
+        except BaseException:
+            # The database rolled back; undo generated ids / snapshots too, and
+            # keep the registrations so the commit can be retried.
+            for obj, memento in mementos:
+                obj._restore(memento)
+            raise
+
+        for obj in new:
             self.identity_map.register(obj)
-
-        # Save dirty objects
-        for obj in list(self.dirty_objects):
-            if obj.is_dirty:
-                await obj.save()
-
-        # Delete objects
-        for obj in list(self.deleted_objects):
-            await obj.delete()
+        for obj in deleted:
             self.identity_map.remove(obj)
-
         self.clear()
 
     async def rollback(self):
-        """Rolls back all uncommitted tracking state."""
+        """Discards pending registrations and reverts unsaved changes on
+        tracked (registered dirty or loaded) instances."""
+        for obj in dict.fromkeys([*self.dirty_objects, *self._loaded]):
+            if obj._persisted:
+                obj.discard_changes()
         self.clear()
 
     def clear(self):
         self.new_objects.clear()
         self.dirty_objects.clear()
         self.deleted_objects.clear()
+        self._loaded.clear()
 
     def begin(self):
         return SessionTransactionContext(self)
@@ -83,15 +175,22 @@ class UnitOfWork:
 class SessionTransactionContext:
     def __init__(self, uow: UnitOfWork):
         self.uow = uow
+        self._token: Optional[contextvars.Token] = None
 
     async def __aenter__(self):
         self.uow._in_transaction = True
+        self._token = _current_uow.set(self.uow)
         return self.uow
 
     async def __aexit__(self, exc_type, exc_val, exc_tb):
-        if exc_type is not None:
-            await self.uow.rollback()
-            return False # Re-raise exception
-        else:
-            await self.uow.commit()
-            return True
+        try:
+            if exc_type is not None:
+                await self.uow.rollback()
+            else:
+                await self.uow.commit()
+        finally:
+            if self._token is not None:
+                _current_uow.reset(self._token)
+                self._token = None
+            self.uow._in_transaction = False
+        return False  # never swallow exceptions

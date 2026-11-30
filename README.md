@@ -23,7 +23,7 @@
 ## ✨ Key Features
 
 - 🦀 **Rust-Powered Performance**: Offloads snapshot isolation state tracking, dirty diffing, AST compilation, and schema diffing to C-level Rust structs (`_lunarphase_rs`), drastically reducing Python RAM overhead.
-- ⚡ **Zero N+1 Query Problem**: Solves N+1 query issues automatically via `asyncio` event loop micro-task flushing (`DeferredAutoBatcher`). Relation access inside loops is automatically batched into single `WHERE id IN (...)` queries.
+- ⚡ **N+1 Query Prevention**: Concurrent relation access (e.g. `asyncio.gather(*(a.posts for a in authors))`) is coalesced into a single `WHERE ... IN (...)` query via `asyncio` event loop micro-task flushing (`DeferredAutoBatcher`). For plain `for` loops, `with_relations()` eager-loads every relation in one query per relation.
 - 🎯 **Precise Dirty Tracking**: Computes dirty attribute diffs in Rust. Calling `await user.save()` executes SQL `UPDATE` only on modified columns, and skips database I/O completely if no fields were altered.
 - 🛡️ **Type-Safe Query Builder**: Fluent API with native Python operator overloading (`User.age > 18`) producing AST query nodes cleanly.
 - 🔄 **Unit of Work & Session Transactions**: Guarantees object identity via `IdentityMap` and provides atomic transaction blocks (`async with session.begin()`) with automatic rollback on failure.
@@ -96,16 +96,20 @@ async def main():
     await Post.create(title="A Study in Scarlet", author_id=author.id)
     await Post.create(title="The Sign of the Four", author_id=author.id)
 
-    # 5. Access Relations (Zero N+1 Query Problem!)
-    fetched_author = await Author.where(name="Arthur Conan Doyle").first()
-    posts = await fetched_author.posts
-    print(f"Author: {fetched_author.name}")
-    for p in posts:
-        print(f" - Post: {p.title}")
+    # 5. Access Relations (eager-loaded: 1 query for all authors' posts)
+    authors = await Author.with_relations("posts").all()
+    for fetched_author in authors:
+        print(f"Author: {fetched_author.name}")
+        for p in await fetched_author.posts:  # served from memory, no query
+            print(f" - Post: {p.title}")
 
     # 6. Precise Dirty Tracking Update
+    fetched_author = authors[0]
     fetched_author.name = "Sir Arthur Conan Doyle"
     await fetched_author.save() # Updates ONLY 'name' column in SQL!
+
+    # 7. Close the connection (or use `async with create_engine(...) as engine:`)
+    await engine.disconnect()
 
 if __name__ == "__main__":
     asyncio.run(main())
@@ -128,9 +132,12 @@ if __name__ == "__main__":
 
 ## 🛠 CLI Migration Commands
 
-LunarPhaseORM includes a command-line tool for managing schema migrations:
+LunarPhaseORM includes a command-line tool for managing schema migrations. Point it at your database and your models module (flags or environment variables):
 
 ```bash
+export LUNARPHASE_DATABASE_URL="sqlite:///app.db"   # or --database-url
+export LUNARPHASE_MODELS="myapp.models"             # or --models (make:migration only)
+
 # Check migration status
 lunarphase status
 

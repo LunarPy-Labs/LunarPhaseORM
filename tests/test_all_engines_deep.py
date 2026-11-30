@@ -81,6 +81,7 @@ def test_postgres_placeholder_conversion():
 @pytest.mark.asyncio
 async def test_schema_extractor_model_and_diff():
     """Verify SchemaExtractor extracts field metadata and generates DDL for models."""
+    create_engine("sqlite:///:memory:")
     model_schema = SchemaExtractor.extract_from_model(User)
     assert model_schema["table_name"] == "users"
     assert "name" in model_schema["fields"]

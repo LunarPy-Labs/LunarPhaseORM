@@ -25,6 +25,10 @@ classifiers = [
 [project.scripts]
 lunarphase = "lunarphase.cli.main:cli_entrypoint"
 
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_default_fixture_loop_scope = "function"
+
 [tool.maturin]
 features = ["pyo3/extension-module"]
 python-source = "."

@@ -206,9 +206,9 @@ items, total_count, total_pages = await User.where(User.age > 18).paginate(page=
 
 ---
 
-## 6. Relationships & Auto-Batching Engine (Zero N+1 Query)
+## 6. Relationships & Auto-Batching Engine (N+1 Query Prevention)
 
-Solving the $N+1$ query problem is automatic in LunarPhaseORM using `DeferredAutoBatcher` micro-task flushing via `asyncio.get_running_loop().call_soon()`.
+Concurrent relation accesses (for example `await asyncio.gather(*(a.posts for a in authors))`) are coalesced into one `WHERE ... IN (...)` query by `DeferredAutoBatcher` micro-task flushing via `asyncio.get_running_loop().call_soon()`. Sequential `await`s in a `for` loop cannot be coalesced; use eager loading (`with_relations`) for those.
 
 ### Defining Relationships
 
@@ -241,10 +241,12 @@ author = await post.author # Returns parent Author
 
 ### Eager Loading (`with_relations`)
 
-To load relations up front for multiple items:
+To load relations up front for multiple items (one query per relation; later `await author.posts` calls are served from memory):
 
 ```python
 authors = await Author.where(Author.id > 0).with_relations("posts").all()
+for author in authors:
+    posts = await author.posts  # no query
 ```
 
 ---
@@ -277,6 +279,10 @@ LunarPhaseORM includes an automated schema diffing CLI powered by Rust `SchemaDi
 ### CLI Commands
 
 ```bash
+# Tell the CLI where the database and the models are (or use --database-url / --models)
+export LUNARPHASE_DATABASE_URL="sqlite:///app.db"
+export LUNARPHASE_MODELS="myapp.models"
+
 # Check migration status
 lunarphase status
 

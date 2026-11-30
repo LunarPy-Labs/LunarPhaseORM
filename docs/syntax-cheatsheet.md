@@ -191,7 +191,11 @@ users_with_posts = await User.with_relations("posts").all()
 ```python
 # Accessing HasMany relationship (Lazy loaded via DeferredAutoBatcher micro-task)
 author = await Author.where(id=1).first()
-posts = await author.posts  # Batched automatically across loop iterations!
+posts = await author.posts
+
+# Concurrent accesses are batched into ONE "WHERE author_id IN (...)" query
+authors = await Author.all()
+posts_per_author = await asyncio.gather(*(a.posts for a in authors))
 
 # Accessing BelongsTo relationship
 post = await Post.where(id=10).first()
@@ -200,7 +204,7 @@ author = await post.author
 # Eager Loading (Zero N+1 Queries)
 authors = await Author.with_relations("posts").all()
 for author in authors:
-    for post in author.posts:
+    for post in await author.posts:  # served from memory, no query
         print(author.name, post.title)
 ```
 

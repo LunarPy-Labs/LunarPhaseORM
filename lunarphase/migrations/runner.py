@@ -1,7 +1,9 @@
 import importlib.util
 import os
+import re
 import time
-from typing import List, Optional
+from typing import Any, Dict, List, Optional, Tuple
+
 from lunarphase.db.engine import get_engine
 from lunarphase.migrations.diff import MigrationDiff
 
@@ -23,10 +25,18 @@ async def downgrade(engine):
         await engine.execute(sql)
 '''
 
+
+def _safe_migration_name(name: str) -> str:
+    """Keep migration names usable as file names (no path separators)."""
+    safe = re.sub(r"[^A-Za-z0-9_]+", "_", name.strip()).strip("_")
+    if not safe:
+        raise ValueError(f"Invalid migration name: {name!r}")
+    return safe
+
+
 class MigrationRunner:
     def __init__(self, migrations_dir: str = MIGRATIONS_DIR):
         self.migrations_dir = migrations_dir
-        os.makedirs(self.migrations_dir, exist_ok=True)
 
     async def init_migration_table(self):
         engine = get_engine()
@@ -57,14 +67,31 @@ class MigrationRunner:
             """
         await engine.execute(sql)
 
+    def migration_files(self) -> List[str]:
+        if not os.path.isdir(self.migrations_dir):
+            return []
+        return sorted(
+            f for f in os.listdir(self.migrations_dir)
+            if f.endswith(".py") and not f.startswith("__")
+        )
+
+    def _load(self, fname: str) -> Any:
+        fpath = os.path.join(self.migrations_dir, fname)
+        spec = importlib.util.spec_from_file_location(fname[:-3], fpath)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
     async def make_migration(self, name: str, models: list) -> Optional[str]:
+        safe_name = _safe_migration_name(name)
         upgrade_sql, downgrade_sql = await MigrationDiff.generate_diff(models)
         if not upgrade_sql:
             print("No schema changes detected.")
             return None
 
+        os.makedirs(self.migrations_dir, exist_ok=True)
         timestamp = int(time.time())
-        filename = f"{timestamp}_{name}.py"
+        filename = f"{timestamp}_{safe_name}.py"
         filepath = os.path.join(self.migrations_dir, filename)
 
         content = TEMPLATE.format(
@@ -79,6 +106,17 @@ class MigrationRunner:
         print(f"Created migration file: {filepath}")
         return filepath
 
+    async def status(self) -> Tuple[List[Dict[str, Any]], List[str]]:
+        """Return (applied rows, pending file names)."""
+        await self.init_migration_table()
+        engine = get_engine()
+        applied = await engine.fetch_all(
+            "SELECT name, applied_at FROM _lunarphase_migrations ORDER BY id ASC;"
+        )
+        applied_names = {r["name"] for r in applied}
+        pending = [f for f in self.migration_files() if f not in applied_names]
+        return applied, pending
+
     async def migrate(self):
         await self.init_migration_table()
         engine = get_engine()
@@ -86,20 +124,17 @@ class MigrationRunner:
         applied_rows = await engine.fetch_all("SELECT name FROM _lunarphase_migrations;")
         applied_names = {r["name"] for r in applied_rows}
 
-        files = sorted([f for f in os.listdir(self.migrations_dir) if f.endswith(".py") and not f.startswith("__")])
-
-        for fname in files:
+        for fname in self.migration_files():
             if fname not in applied_names:
                 print(f"Applying migration: {fname}")
-                fpath = os.path.join(self.migrations_dir, fname)
-                spec = importlib.util.spec_from_file_location(fname[:-3], fpath)
-                mod = importlib.util.module_from_spec(spec)
-                spec.loader.exec_module(mod)
-
-                await mod.upgrade(engine)
-                await engine.execute(
-                    "INSERT INTO _lunarphase_migrations (name) VALUES (?);", (fname,)
-                )
+                mod = self._load(fname)
+                # Schema change and bookkeeping succeed or fail together.
+                # (MySQL commits DDL implicitly, so there it is best effort.)
+                async with engine.transaction():
+                    await mod.upgrade(engine)
+                    await engine.execute(
+                        "INSERT INTO _lunarphase_migrations (name) VALUES (?);", (fname,)
+                    )
                 print(f"Successfully applied: {fname}")
 
     async def rollback(self):
@@ -114,16 +149,17 @@ class MigrationRunner:
             return
 
         last_fname = applied_rows[0]["name"]
-        print(f"Rolling back migration: {last_fname}")
         fpath = os.path.join(self.migrations_dir, last_fname)
+        if not os.path.exists(fpath):
+            raise FileNotFoundError(
+                f"Cannot roll back {last_fname}: file not found in {self.migrations_dir!r}"
+            )
 
-        if os.path.exists(fpath):
-            spec = importlib.util.spec_from_file_location(last_fname[:-3], fpath)
-            mod = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(mod)
-
+        print(f"Rolling back migration: {last_fname}")
+        mod = self._load(last_fname)
+        async with engine.transaction():
             await mod.downgrade(engine)
             await engine.execute(
                 "DELETE FROM _lunarphase_migrations WHERE name = ?;", (last_fname,)
             )
-            print(f"Successfully rolled back: {last_fname}")
+        print(f"Successfully rolled back: {last_fname}")

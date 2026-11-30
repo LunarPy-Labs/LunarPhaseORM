@@ -128,7 +128,8 @@ async def test_has_one_relationship(fresh_engine):
     # Eager loading test
     users = await UserHasOne.where(id=user.id).with_relations("items").all()
     assert len(users) == 1
-    assert hasattr(users[0], "_items_cached")
+    assert "items" in users[0]._relation_cache
+    assert [p.bio for p in await users[0].items] == ["Developer bio"]
 
 @pytest.mark.asyncio
 async def test_relations_empty_cases():
