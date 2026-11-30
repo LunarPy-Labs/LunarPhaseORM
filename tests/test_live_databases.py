@@ -200,6 +200,13 @@ async def test_relations_batching_and_eager_loading(db):
     assert counter.count == 1
     assert [parent.id for parent in parents] == [p.author_id for p in posts]
 
+    # Sibling loading: a plain sequential loop runs one query per relation
+    fresh = await LvAuthor.query().order_by("id").all()
+    counter.count = 0
+    for author in fresh:
+        assert len(await author.posts) == 2
+    assert counter.count == 1
+
 
 @pytest.mark.asyncio
 async def test_literal_percent_with_and_without_parameters(db):

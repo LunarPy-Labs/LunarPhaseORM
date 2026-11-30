@@ -21,6 +21,7 @@ from lunarphase.core.ast import (
     as_operand,
 )
 from lunarphase.core.fields import FieldDescriptor
+from lunarphase.core.relations import attach_siblings
 from lunarphase.core.uow import current_unit_of_work
 from lunarphase.db.engine import get_engine
 
@@ -114,6 +115,7 @@ class QueryBuilder(Generic[T]):
         self._limit: Optional[int] = None
         self._offset: Optional[int] = None
         self._with_relations: List[str] = []
+        self._sibling_loading = True
 
     def _clone(self) -> "QueryBuilder[T]":
         clone = self.__class__.__new__(self.__class__)
@@ -239,6 +241,17 @@ class QueryBuilder(Generic[T]):
         target_table = getattr(target_model, "__tablename__", target_model.__name__.lower())
         q = self._clone()
         q._joins.append((join_sql, target_table, on))
+        return q
+
+    def sibling_loading(self, enabled: bool = True) -> "QueryBuilder[T]":
+        """Turn sibling loading on/off for this query's results.
+
+        When on (the default), accessing a relation on one returned instance
+        loads it for all of them in one query and caches it on each. Turn it
+        off for large result sets where only a few relations are accessed.
+        """
+        q = self._clone()
+        q._sibling_loading = bool(enabled)
         return q
 
     def with_relations(self, *relations: str) -> "QueryBuilder[T]":
@@ -396,6 +409,8 @@ class QueryBuilder(Generic[T]):
             # Inside `async with uow.begin()`: one instance per row (identity map).
             instances = [uow._load(self.model_cls, row) for row in rows]
 
+        if self._sibling_loading:
+            attach_siblings(instances, dedupe=uow is not None)
         for rel_name in self._with_relations:
             await getattr(self.model_cls, rel_name).eager_load(instances)
 

@@ -210,7 +210,7 @@ items, total_count, total_pages = await User.where(User.age > 18).paginate(page=
 
 ## 6. Relationships & Auto-Batching Engine (N+1 Query Prevention)
 
-Concurrent relation accesses (for example `await asyncio.gather(*(a.posts for a in authors))`) are coalesced into one `WHERE ... IN (...)` query by `DeferredAutoBatcher` micro-task flushing via `asyncio.get_running_loop().call_soon()`. Sequential `await`s in a `for` loop cannot be coalesced; use eager loading (`with_relations`) for those.
+Instances returned by the same query are siblings. Accessing a relation on one of them loads it for all of them with one `WHERE ... IN (...)` query and caches it on each ("sibling loading"). A plain `for author in authors: await author.posts` loop therefore runs 2 queries, not N+1. Concurrent accesses on unrelated instances (`asyncio.gather`) are coalesced by `DeferredAutoBatcher` micro-task flushing. See [Relations & Auto-Batching](docs/relations-and-batching.md) for caching and opt-out details.
 
 ### Defining Relationships
 

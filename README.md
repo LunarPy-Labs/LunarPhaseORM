@@ -23,7 +23,7 @@
 ## ✨ Key Features
 
 - 🦀 **Rust-Powered Performance**: Offloads snapshot isolation state tracking, dirty diffing, AST compilation, and schema diffing to C-level Rust structs (`_lunarphase_rs`), drastically reducing Python RAM overhead.
-- ⚡ **N+1 Query Prevention**: Concurrent relation access (e.g. `asyncio.gather(*(a.posts for a in authors))`) is coalesced into a single `WHERE ... IN (...)` query via `asyncio` event loop micro-task flushing (`DeferredAutoBatcher`). For plain `for` loops, `with_relations()` eager-loads every relation in one query per relation.
+- ⚡ **Zero N+1 in Loops**: Accessing a relation on one instance from a query result loads it for every instance in that result with a single `WHERE ... IN (...)` query ("sibling loading"). A plain `for author in authors: await author.posts` therefore runs 2 queries, not N+1. Concurrent access (`asyncio.gather`) is coalesced the same way, and `with_relations()` eager-loads up front.
 - 🎯 **Precise Dirty Tracking**: Computes dirty attribute diffs in Rust. Calling `await user.save()` executes SQL `UPDATE` only on modified columns, and skips database I/O completely if no fields were altered.
 - 🛡️ **Type-Safe Query Builder**: Fluent API with native Python operator overloading (`User.age > 18`) producing AST query nodes cleanly.
 - 🔄 **Unit of Work & Session Transactions**: Guarantees object identity via `IdentityMap` and provides atomic transaction blocks (`async with session.begin()`) with automatic rollback on failure.

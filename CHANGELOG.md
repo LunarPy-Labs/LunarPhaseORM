@@ -32,6 +32,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - **Bulk writes:**
     - `Model.bulk_create()` (multi-row `INSERT`; generated ids on PostgreSQL and SQLite 3.35+).
     - `query.update(**values)` and `query.delete()`, which return affected row counts.
+  - **Sibling loading:** accessing a relation on one instance of a query result loads it for every instance of that result with one query and caches it on each. A plain `for author in authors: await author.posts` therefore runs 2 queries instead of N+1.
+    - Works for `HasMany`, `HasOne` and `BelongsTo`, including nested relations.
+    - Siblings are tracked with weak references.
+    - Turn it off per query with `query.sibling_loading(False)`.
+    - `instance.clear_relation_cache()` forgets cached relations.
   - **Subqueries and raw SQL:**
     - Subqueries in `in_()` and `not_in()`.
     - `Raw("sql ?", value)` conditions.

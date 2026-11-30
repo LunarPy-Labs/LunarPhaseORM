@@ -209,13 +209,16 @@ await Session.where(Session.expired == True).delete()
 ## 7. Relationships & Auto-Batching
 
 ```python
-# Accessing HasMany relationship (Lazy loaded via DeferredAutoBatcher micro-task)
+# Accessing HasMany relationship (lazy loaded)
 author = await Author.where(id=1).first()
 posts = await author.posts
 
-# Concurrent accesses are batched into ONE "WHERE author_id IN (...)" query
+# Sibling loading: a plain loop runs ONE "WHERE author_id IN (...)" query in total
 authors = await Author.all()
-posts_per_author = await asyncio.gather(*(a.posts for a in authors))
+for a in authors:
+    posts = await a.posts          # loaded for all authors on the first access, then cached
+a.clear_relation_cache("posts")   # forget cached relations to re-query
+authors = await Author.query().sibling_loading(False).all()   # opt out
 
 # Accessing BelongsTo relationship
 post = await Post.where(id=10).first()

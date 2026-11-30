@@ -46,7 +46,7 @@ May - Jun               Jul - Aug           Sep - Oct           Nov - Dec       
 - [x] Aggregations: `GROUP BY`, `HAVING`, `DISTINCT`, `COUNT` / `SUM` / `AVG` / `MIN` / `MAX`, `values()`.
 - [x] Bulk writes: `bulk_create()`, `query.update()`, `query.delete()`.
 - [x] Subqueries and raw SQL expression blending (`in_(subquery)`, `Raw(...)`, `Model.raw()`).
-- [ ] Automatic batching of relation access in sequential loops ("sibling loading").
+- [x] Automatic batching of relation access in sequential loops ("sibling loading").
 - [ ] `UNION`, `INTERSECT`, and CTEs (`WITH` clauses).
 - [ ] JSON path query operators (`JSON_EXTRACT`, JSON arrow `->` operators).
 

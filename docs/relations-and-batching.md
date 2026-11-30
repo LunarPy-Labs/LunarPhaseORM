@@ -76,9 +76,27 @@ for author in authors:
     posts = await author.posts  # N+1 bottleneck!
 ```
 
-### How `DeferredAutoBatcher` Resolves N+1 Queries
+### Sibling Loading: Loops Without N+1
 
-LunarPhaseORM uses **Event Loop Micro-Task Deferred Batching**. Every relation access that is *pending at the same time* registers its key with the `DeferredAutoBatcher`, which flushes them via `asyncio.get_running_loop().call_soon()` into a single query:
+Instances returned by the same query are *siblings*. The first time a relation is accessed on one of them, LunarPhaseORM loads that relation for **all** siblings with a single `IN (...)` query and caches the result on each one. The loop above therefore runs two queries, however many authors there are:
+
+```python
+authors = await Author.all()                  # SELECT * FROM authors
+for author in authors:
+    posts = await author.posts                # 1st iteration: SELECT * FROM posts WHERE author_id IN (...)
+    print(author.name, len(posts))            # later iterations: served from memory
+```
+
+This works for `HasMany`, `HasOne` and `BelongsTo`, and nests. The posts loaded above are siblings too, so `for post in await author.posts: await post.comments` adds a single query for all comments.
+
+- **Caching.** Relations loaded this way stay cached on the instances. Call `instance.clear_relation_cache("posts")` (or with no arguments for all relations), or query again, to see rows written later. A changed foreign key is detected and reloaded automatically.
+- **Single instances.** An instance that is not part of a multi-row result, e.g. from `first()` or `create()`, has no siblings. Each access queries again and nothing is cached.
+- **Memory.** Siblings are tracked with weak references. Keeping one instance does not keep the whole result set in memory, and only the instances still alive are loaded.
+- **Opting out.** For large result sets where you only touch a few relations, use `Author.query().sibling_loading(False).all()`.
+
+### How `DeferredAutoBatcher` Coalesces Concurrent Access
+
+For instances that are not siblings, LunarPhaseORM uses **Event Loop Micro-Task Deferred Batching**. Every relation access that is *pending at the same time* registers its key with the `DeferredAutoBatcher`, which flushes them via `asyncio.get_running_loop().call_soon()` into a single query:
 
 ```python
 import asyncio
@@ -93,9 +111,7 @@ async def auto_batching_tutorial():
         print(f"Author {author.name} has {len(posts)} posts.")
 ```
 
-> **Sequential loops are not batched.** In `for author in authors: await author.posts`, each `await` finishes before the next key is requested, so there is nothing to coalesce and each iteration runs its own query. Use `asyncio.gather` as above, or eager loading (below).
-
-Batch results are not cached: accessing a relation again runs a new query, so you always see current data.
+Results coalesced this way are not cached: accessing the relation again runs a new query.
 
 ---
 

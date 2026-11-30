@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from typing import Any, Dict, Hashable, List, Optional, Tuple, Type
+import asyncio
+import weakref
+from typing import Any, Awaitable, Dict, Hashable, Iterable, List, Optional, Tuple, Type
 
 from lunarphase.core.uow import current_unit_of_work
 from lunarphase.db.engine import _peek_engine
@@ -18,13 +20,50 @@ def _batch_scope() -> Hashable:
     return (tx, current_unit_of_work())
 
 
+class _SiblingGroup:
+    """Instances returned by the same query ("siblings").
+
+    Accessing a relation on one sibling loads it for every sibling with a
+    single query. Instances are held weakly, so keeping one object alive does
+    not keep the whole result set in memory.
+    """
+
+    __slots__ = ("_refs", "_inflight")
+
+    def __init__(self, instances: Iterable[Any]):
+        self._refs = list(map(weakref.ref, instances))
+        self._inflight: Dict[str, "asyncio.Future[Any]"] = {}
+
+    def members(self) -> List[Any]:
+        return [inst for inst in (ref() for ref in self._refs) if inst is not None]
+
+
+def attach_siblings(instances: List[Any], dedupe: bool = False) -> None:
+    """Group instances loaded together (no-op for fewer than two).
+
+    ``dedupe`` is needed only when an identity map can return the same
+    instance for several rows.
+    """
+    if dedupe:
+        instances = list(dict.fromkeys(instances))
+    if len(instances) < 2:
+        return
+    group = _SiblingGroup(instances)
+    for inst in instances:
+        inst.__dict__["_sibling_group"] = group
+
+
 class RelationDescriptor:
     """Base for relation descriptors.
 
-    Accessing a relation returns an awaitable. Concurrent accesses (for example
-    ``await asyncio.gather(*(a.posts for a in authors))``) are coalesced into a
-    single ``IN (...)`` query. Results loaded with ``with_relations()`` are
-    cached on the instance and returned without a query.
+    Accessing a relation returns an awaitable. How it is loaded:
+
+    * already cached (``with_relations()`` or an earlier sibling load): no query;
+    * the instance came from a query with other rows: the relation is loaded
+      for all of those rows at once and cached on each ("sibling loading"),
+      so ``for a in authors: await a.posts`` runs one query, not N;
+    * otherwise: concurrent accesses (``asyncio.gather``) are coalesced into a
+      single ``IN (...)`` query and nothing is cached.
     """
 
     def __init__(self, target_model_getter: Any, foreign_key: Optional[str] = None):
@@ -56,6 +95,32 @@ class RelationDescriptor:
 
     def _cache_set(self, instance: Any, key: Any, value: Any) -> None:
         instance.__dict__.setdefault("_relation_cache", {})[self.name] = (key, value)
+
+    def _lazy(self, instance: Any, key: Any, lookup_column: str) -> Awaitable[Any]:
+        group = instance.__dict__.get("_sibling_group")
+        if group is not None:
+            return self._load_via_siblings(instance, key, lookup_column, group)
+        return self._batcher(lookup_column).load(key)
+
+    async def _load_via_siblings(self, instance: Any, key: Any, lookup_column: str, group: _SiblingGroup) -> Any:
+        task = group._inflight.get(self.name)
+        if task is None:
+            # One load per relation per group, shared by concurrent accessors.
+            task = asyncio.ensure_future(self.eager_load(group.members()))
+            group._inflight[self.name] = task
+
+            def _forget(done: "asyncio.Future[Any]", name: str = self.name) -> None:
+                if group._inflight.get(name) is done:
+                    del group._inflight[name]
+
+            task.add_done_callback(_forget)
+        # shield: a cancelled accessor must not cancel the load other siblings await.
+        await asyncio.shield(task)
+        hit, value = self._cache_get(instance, key)
+        if hit:
+            return value
+        # The key changed while loading; fall back to a direct load.
+        return await self._batcher(lookup_column).load(key)
 
     def _batcher(self, lookup_column: str) -> DeferredAutoBatcher:
         batcher = self._batchers.get(lookup_column)
@@ -111,7 +176,7 @@ class HasMany(RelationDescriptor):
         hit, value = self._cache_get(instance, owner_pk)
         if hit:
             return _resolved(value)
-        return self._batcher(self._fk(owner)).load(owner_pk)
+        return self._lazy(instance, owner_pk, self._fk(owner))
 
     async def eager_load(self, instances: List[Any]):
         if not instances:
@@ -138,7 +203,7 @@ class HasOne(RelationDescriptor):
         hit, value = self._cache_get(instance, owner_pk)
         if hit:
             return _resolved(value)
-        return self._batcher(self._fk(owner)).load(owner_pk)
+        return self._lazy(instance, owner_pk, self._fk(owner))
 
     async def eager_load(self, instances: List[Any]):
         if not instances:
@@ -165,7 +230,7 @@ class BelongsTo(RelationDescriptor):
         hit, value = self._cache_get(instance, fk_val)
         if hit:
             return _resolved(value)
-        return self._batcher(self.target_model._primary_key_name).load(fk_val)
+        return self._lazy(instance, fk_val, self.target_model._primary_key_name)
 
     async def eager_load(self, instances: List[Any]):
         if not instances:

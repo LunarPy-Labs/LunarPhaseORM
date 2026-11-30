@@ -7,6 +7,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple, Type, T
 from lunarphase._rust import rust_attr
 from lunarphase.core.fields import FieldDescriptor, PrimaryKeyField
 from lunarphase.core.state import create_state_tracker
+from lunarphase.core.relations import attach_siblings
 from lunarphase.core.uow import current_unit_of_work
 from lunarphase.db.engine import DatabaseEngine, get_engine
 from lunarphase.query.builder import QueryBuilder
@@ -114,6 +115,17 @@ class Model(metaclass=ModelBase):
         """Revert unsaved attribute changes back to the last saved/loaded state."""
         self._state.revert_changes()
 
+    def clear_relation_cache(self, *names: str) -> None:
+        """Forget loaded relations (all, or the given names) so the next access queries again."""
+        cache = self.__dict__.get("_relation_cache")
+        if not cache:
+            return
+        if names:
+            for name in names:
+                cache.pop(name, None)
+        else:
+            cache.clear()
+
     def _hydrate_snapshot(self):
         self._state.hydrate_snapshot()
 
@@ -177,8 +189,11 @@ class Model(metaclass=ModelBase):
         rows = await get_engine().fetch_all(sql, tuple(params))
         uow = current_unit_of_work()
         if uow is not None:
-            return [uow._load(cls, row) for row in rows]
-        return [cls.hydrate(row) for row in rows]
+            instances = [uow._load(cls, row) for row in rows]
+        else:
+            instances = [cls.hydrate(row) for row in rows]
+        attach_siblings(instances, dedupe=uow is not None)
+        return instances
 
     @classmethod
     async def bulk_create(
