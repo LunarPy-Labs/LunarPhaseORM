@@ -1,6 +1,10 @@
 import asyncio
+import contextvars
 import re
-from typing import Any, Dict, List, Optional, Union
+import threading
+from contextlib import asynccontextmanager
+from typing import Any, AsyncIterator, Dict, List, Optional
+from urllib.parse import unquote, urlsplit
 
 try:
     import aiosqlite
@@ -17,20 +21,74 @@ try:
 except ImportError:
     asyncpg = None
 
+
+def _dialect_from_url(url: str) -> str:
+    """Map a database URL to a dialect name; unknown schemes are an error."""
+    scheme = url.split(":", 1)[0].lower() if ":" in url else ""
+    base = scheme.split("+", 1)[0]
+    if base == "sqlite":
+        return "sqlite"
+    if base in ("postgres", "postgresql"):
+        return "postgres"
+    if base == "mysql":
+        return "mysql"
+    raise ValueError(
+        f"Unsupported database URL {url!r}: expected a sqlite://, postgres(ql)://"
+        " or mysql:// URL."
+    )
+
+
+class _Transaction:
+    """Marker for an active transaction; holds the pinned connection.
+
+    Hashable by identity, so it can also key per-transaction caches.
+    """
+
+    __slots__ = ("conn",)
+
+    def __init__(self, conn: Any):
+        self.conn = conn
+
+
+class _LoopLocalLock:
+    """An asyncio.Lock that is recreated when used from a different event loop.
+
+    Engines are often created at import time and then used from one or more
+    ``asyncio.run()`` calls; a plain Lock would stay bound to the first loop.
+    """
+
+    def __init__(self):
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
+        self._lock: Optional[asyncio.Lock] = None
+
+    def get(self) -> asyncio.Lock:
+        loop = asyncio.get_running_loop()
+        if self._lock is None or self._loop is not loop:
+            self._loop = loop
+            self._lock = asyncio.Lock()
+        return self._lock
+
+
 class DatabaseEngine:
     """Base Async Database Engine abstraction."""
+
     def __init__(self, url: str):
         self.url = url
         self.dialect = self._parse_dialect(url)
+        # Per-engine: which transaction (if any) the current task runs in.
+        self._tx_var: contextvars.ContextVar[Optional[_Transaction]] = contextvars.ContextVar(
+            f"lunarphase_tx_{id(self)}", default=None
+        )
 
     def _parse_dialect(self, url: str) -> str:
-        if url.startswith("sqlite"):
-            return "sqlite"
-        elif url.startswith("postgres") or url.startswith("postgresql"):
-            return "postgres"
-        elif url.startswith("mysql"):
-            return "mysql"
-        return "sqlite"
+        return _dialect_from_url(url)
+
+    async def __aenter__(self) -> "DatabaseEngine":
+        await self.connect()
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        await self.disconnect()
 
     async def connect(self):
         raise NotImplementedError
@@ -38,6 +96,42 @@ class DatabaseEngine:
     async def disconnect(self):
         raise NotImplementedError
 
+    # ------------------------------------------------------------------
+    # Transactions
+    # ------------------------------------------------------------------
+    def in_transaction(self) -> bool:
+        return self._tx_var.get() is not None
+
+    def transaction_token(self) -> Optional[_Transaction]:
+        """The active transaction of the current task, or None."""
+        return self._tx_var.get()
+
+    @asynccontextmanager
+    async def transaction(self) -> AsyncIterator["DatabaseEngine"]:
+        """Run the enclosed queries atomically.
+
+        Every query issued by this task (and tasks it spawns) inside the block
+        uses one pinned connection. Leaving the block commits; an exception
+        rolls back and propagates. A nested ``transaction()`` joins the outer
+        one.
+        """
+        if self._tx_var.get() is not None:
+            yield self
+            return
+        async with self._begin() as conn:
+            token = self._tx_var.set(_Transaction(conn))
+            try:
+                yield self
+            finally:
+                self._tx_var.reset(token)
+
+    def _begin(self):
+        """Async context manager yielding a connection inside BEGIN..COMMIT."""
+        raise NotImplementedError
+
+    # ------------------------------------------------------------------
+    # Queries
+    # ------------------------------------------------------------------
     async def fetch_all(self, sql: str, params: tuple = ()) -> List[Dict[str, Any]]:
         raise NotImplementedError
 
@@ -48,67 +142,132 @@ class DatabaseEngine:
     async def execute(self, sql: str, params: tuple = ()) -> Any:
         raise NotImplementedError
 
-    async def execute_insert(self, sql: str, params: tuple = ()) -> Any:
+    async def execute_insert(self, sql: str, params: tuple = (), pk_name: str = "id") -> Any:
         raise NotImplementedError
+
+
+def _make_worker_daemon(conn: Any) -> None:
+    """Mark an unstarted aiosqlite worker thread as a daemon thread.
+
+    aiosqlite >= 0.22 runs each connection on a non-daemon thread that only
+    stops when the connection is closed or garbage-collected. An engine still
+    referenced at interpreter exit (e.g. the global default engine) would
+    otherwise block shutdown forever. With autocommit there is no buffered
+    work to lose; an interrupted transaction is rolled back by SQLite.
+    """
+    thread = conn if isinstance(conn, threading.Thread) else getattr(conn, "_thread", None)
+    if isinstance(thread, threading.Thread) and not thread.is_alive():
+        thread.daemon = True
+
+
+def _sqlite_path(url: str) -> str:
+    match = re.match(r"^sqlite(?:\+\w+)?://(.*)$", url, re.IGNORECASE)
+    if not match:
+        raise ValueError(f"Invalid SQLite URL {url!r}")
+    rest = match.group(1)
+    if rest in ("", "/", ":memory:", "/:memory:"):
+        return ":memory:"
+    # sqlite:///relative.db -> relative.db ; sqlite:////abs/path.db -> /abs/path.db
+    return rest[1:] if rest.startswith("/") else rest
 
 
 class SQLiteEngine(DatabaseEngine):
     def __init__(self, url: str):
         super().__init__(url)
-        # Parse db file path from url sqlite:///path/to/db.sqlite
-        path = re.sub(r"^sqlite:///", "", url)
-        self.db_path = path if path else ":memory:"
-        self._conn: Optional[aiosqlite.Connection] = None
+        self.db_path = _sqlite_path(url)
+        self._conn: Optional["aiosqlite.Connection"] = None
+        # SQLite uses one shared connection; this lock keeps other tasks'
+        # queries out of an open transaction.
+        self._lock = _LoopLocalLock()
+        self._connect_lock = _LoopLocalLock()
 
     async def connect(self):
-        if not self._conn:
-            self._conn = await aiosqlite.connect(self.db_path)
-            self._conn.row_factory = aiosqlite.Row
-            await self._conn.execute("PRAGMA foreign_keys = ON;")
+        if self._conn is not None:
+            return
+        if aiosqlite is None:
+            raise ImportError("aiosqlite package is required for SQLite support. Install it with 'pip install aiosqlite'.")
+        async with self._connect_lock.get():
+            if self._conn is not None:
+                return
+            # isolation_level=None: autocommit, transactions are explicit BEGINs.
+            pending = aiosqlite.connect(self.db_path, isolation_level=None)
+            _make_worker_daemon(pending)
+            conn = await pending
+            conn.row_factory = aiosqlite.Row
+            await conn.execute("PRAGMA foreign_keys = ON;")
+            self._conn = conn
 
     async def disconnect(self):
         if self._conn:
-            await self._conn.close()
-            self._conn = None
+            conn, self._conn = self._conn, None
+            await conn.close()
+
+    @asynccontextmanager
+    async def _connection(self) -> AsyncIterator[Any]:
+        tx = self._tx_var.get()
+        if tx is not None:
+            yield tx.conn
+            return
+        await self.connect()
+        async with self._lock.get():
+            yield self._conn
+
+    @asynccontextmanager
+    async def _begin(self) -> AsyncIterator[Any]:
+        await self.connect()
+        async with self._lock.get():
+            conn = self._conn
+            await conn.execute("BEGIN")
+            try:
+                yield conn
+            except BaseException:
+                await conn.execute("ROLLBACK")
+                raise
+            try:
+                await conn.execute("COMMIT")
+            except BaseException:
+                await conn.execute("ROLLBACK")
+                raise
 
     async def fetch_all(self, sql: str, params: tuple = ()) -> List[Dict[str, Any]]:
-        await self.connect()
-        async with self._conn.execute(sql, params) as cursor:
-            rows = await cursor.fetchall()
-            return [dict(row) for row in rows]
+        async with self._connection() as conn:
+            async with conn.execute(sql, params) as cursor:
+                rows = await cursor.fetchall()
+                return [dict(row) for row in rows]
 
     async def execute(self, sql: str, params: tuple = ()) -> Any:
-        await self.connect()
-        async with self._conn.execute(sql, params) as cursor:
-            await self._conn.commit()
-            return cursor.rowcount
+        async with self._connection() as conn:
+            async with conn.execute(sql, params) as cursor:
+                return cursor.rowcount
 
-    async def execute_insert(self, sql: str, params: tuple = ()) -> Any:
-        await self.connect()
-        async with self._conn.execute(sql, params) as cursor:
-            await self._conn.commit()
-            return cursor.lastrowid
+    async def execute_insert(self, sql: str, params: tuple = (), pk_name: str = "id") -> Any:
+        async with self._connection() as conn:
+            async with conn.execute(sql, params) as cursor:
+                return cursor.lastrowid
+
+
+_MYSQL_PLACEHOLDER = re.compile(r"%s|%|\?")
+
+
+def _to_mysql_paramstyle(sql: str) -> str:
+    """Convert ``?`` placeholders to ``%s`` and escape literal ``%``.
+
+    Existing ``%s`` placeholders (from the Rust compiler) are kept as is.
+    """
+    return _MYSQL_PLACEHOLDER.sub(lambda m: "%%" if m.group() == "%" else "%s", sql)
 
 
 class MySQLEngine(DatabaseEngine):
     def __init__(self, url: str):
         super().__init__(url)
-        # URL format: mysql://user:password@host:port/database
-        pattern = r"mysql://(?:(?P<user>[^:@]+)(?::(?P<password>[^@]+))?@)?(?P<host>[^:/]+)(?::(?P<port>\d+))?/(?P<db>[^?]+)"
-        match = re.match(pattern, url)
-        if match:
-            gd = match.groupdict()
-            self.host = gd["host"] or "localhost"
-            self.port = int(gd["port"]) if gd["port"] else 3306
-            self.user = gd["user"] or "root"
-            self.password = gd["password"] or ""
-            self.db = gd["db"] or ""
-        else:
-            self.host = "localhost"
-            self.port = 3306
-            self.user = "root"
-            self.password = ""
-            self.db = ""
+        # URL format: mysql[+driver]://user:password@host:port/database
+        # Credentials may be percent-encoded (e.g. p%40ss for p@ss).
+        parts = urlsplit(url)
+        self.host = parts.hostname or "localhost"
+        self.port = parts.port or 3306
+        self.user = unquote(parts.username) if parts.username else "root"
+        self.password = unquote(parts.password) if parts.password else ""
+        self.db = unquote(parts.path.lstrip("/"))
         self._pool = None
 
     async def connect(self):
@@ -130,42 +289,66 @@ class MySQLEngine(DatabaseEngine):
             await self._pool.wait_closed()
             self._pool = None
 
-    async def fetch_all(self, sql: str, params: tuple = ()) -> List[Dict[str, Any]]:
+    @asynccontextmanager
+    async def _connection(self) -> AsyncIterator[Any]:
+        tx = self._tx_var.get()
+        if tx is not None:
+            yield tx.conn
+            return
         await self.connect()
-        sql_conv = sql.replace("?", "%s")
         async with self._pool.acquire() as conn:
+            yield conn
+
+    @asynccontextmanager
+    async def _begin(self) -> AsyncIterator[Any]:
+        await self.connect()
+        async with self._pool.acquire() as conn:
+            await conn.begin()
+            try:
+                yield conn
+            except BaseException:
+                await conn.rollback()
+                raise
+            await conn.commit()
+
+    @staticmethod
+    async def _run(cur: Any, sql: str, params: tuple) -> Any:
+        if params:
+            return await cur.execute(_to_mysql_paramstyle(sql), params)
+        # Without parameters the driver does no %-formatting, so SQL is sent verbatim.
+        return await cur.execute(sql)
+
+    async def fetch_all(self, sql: str, params: tuple = ()) -> List[Dict[str, Any]]:
+        async with self._connection() as conn:
             async with conn.cursor(aiomysql.DictCursor) as cur:
-                await cur.execute(sql_conv, params)
+                await self._run(cur, sql, params)
                 rows = await cur.fetchall()
                 return list(rows)
 
     async def execute(self, sql: str, params: tuple = ()) -> Any:
-        await self.connect()
-        sql_conv = sql.replace("?", "%s")
-        async with self._pool.acquire() as conn:
+        async with self._connection() as conn:
             async with conn.cursor() as cur:
-                res = await cur.execute(sql_conv, params)
-                return res
+                return await self._run(cur, sql, params)
 
-    async def execute_insert(self, sql: str, params: tuple = ()) -> Any:
-        await self.connect()
-        sql_conv = sql.replace("?", "%s")
-        async with self._pool.acquire() as conn:
+    async def execute_insert(self, sql: str, params: tuple = (), pk_name: str = "id") -> Any:
+        async with self._connection() as conn:
             async with conn.cursor() as cur:
-                await cur.execute(sql_conv, params)
+                await self._run(cur, sql, params)
                 return cur.lastrowid
 
 
 class PostgresEngine(DatabaseEngine):
     def __init__(self, url: str):
         super().__init__(url)
+        # asyncpg only understands postgres:// and postgresql:// schemes.
+        self.dsn = re.sub(r"^postgres(?:ql)?\+\w+://", "postgresql://", url, flags=re.IGNORECASE)
         self._pool = None
 
     async def connect(self):
         if not self._pool:
             if asyncpg is None:
                 raise ImportError("asyncpg package is required for PostgreSQL support. Install it with 'pip install asyncpg'.")
-            self._pool = await asyncpg.create_pool(self.url)
+            self._pool = await asyncpg.create_pool(self.dsn)
 
     async def disconnect(self):
         if self._pool:
@@ -180,51 +363,83 @@ class PostgresEngine(DatabaseEngine):
             return f"${count}"
         return re.sub(r"\?", repl, sql)
 
-    async def fetch_all(self, sql: str, params: tuple = ()) -> List[Dict[str, Any]]:
+    @asynccontextmanager
+    async def _connection(self) -> AsyncIterator[Any]:
+        tx = self._tx_var.get()
+        if tx is not None:
+            yield tx.conn
+            return
         await self.connect()
-        sql_conv = self._convert_placeholders(sql)
         async with self._pool.acquire() as conn:
+            yield conn
+
+    @asynccontextmanager
+    async def _begin(self) -> AsyncIterator[Any]:
+        await self.connect()
+        async with self._pool.acquire() as conn:
+            tr = conn.transaction()
+            await tr.start()
+            try:
+                yield conn
+            except BaseException:
+                await tr.rollback()
+                raise
+            await tr.commit()
+
+    async def fetch_all(self, sql: str, params: tuple = ()) -> List[Dict[str, Any]]:
+        sql_conv = self._convert_placeholders(sql)
+        async with self._connection() as conn:
             records = await conn.fetch(sql_conv, *params)
             return [dict(r) for r in records]
 
     async def execute(self, sql: str, params: tuple = ()) -> Any:
-        await self.connect()
         sql_conv = self._convert_placeholders(sql)
-        async with self._pool.acquire() as conn:
-            status = await conn.execute(sql_conv, *params)
-            return status
+        async with self._connection() as conn:
+            return await conn.execute(sql_conv, *params)
 
-    async def execute_insert(self, sql: str, params: tuple = ()) -> Any:
-        await self.connect()
+    async def execute_insert(self, sql: str, params: tuple = (), pk_name: str = "id") -> Any:
         sql_conv = self._convert_placeholders(sql)
         if "RETURNING" not in sql_conv.upper():
-            sql_conv = sql_conv.rstrip(";") + " RETURNING id;"
-        async with self._pool.acquire() as conn:
+            sql_conv = f"{sql_conv.rstrip().rstrip(';')} RETURNING {pk_name}"
+        async with self._connection() as conn:
             row = await conn.fetchrow(sql_conv, *params)
-            return row["id"] if row else None
+        if row is None:
+            return None
+        try:
+            return row[pk_name]
+        except KeyError:
+            return None
 
 
 _default_engine: Optional[DatabaseEngine] = None
 
-def set_engine(engine: DatabaseEngine):
+
+def set_engine(engine: Optional[DatabaseEngine]):
     global _default_engine
     _default_engine = engine
 
+
 def get_engine() -> DatabaseEngine:
-    global _default_engine
     if _default_engine is None:
-        # Default fallback to in-memory SQLite
-        _default_engine = SQLiteEngine("sqlite:///:memory:")
+        raise RuntimeError(
+            "No database engine configured. Call lunarphase.create_engine(url) "
+            "(or set_engine(engine)) before running queries."
+        )
     return _default_engine
 
+
+def _peek_engine() -> Optional[DatabaseEngine]:
+    """The default engine if one is configured, without raising."""
+    return _default_engine
+
+
 def create_engine(url: str) -> DatabaseEngine:
-    if url.startswith("sqlite"):
-        engine = SQLiteEngine(url)
-    elif url.startswith("mysql"):
+    dialect = _dialect_from_url(url)
+    if dialect == "sqlite":
+        engine: DatabaseEngine = SQLiteEngine(url)
+    elif dialect == "mysql":
         engine = MySQLEngine(url)
-    elif url.startswith("postgres") or url.startswith("postgresql"):
-        engine = PostgresEngine(url)
     else:
-        engine = SQLiteEngine(url)
+        engine = PostgresEngine(url)
     set_engine(engine)
     return engine

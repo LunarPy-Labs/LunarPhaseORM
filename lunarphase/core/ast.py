@@ -5,9 +5,12 @@ class ASTNode:
     pass
 
 class ColumnRef(ASTNode):
-    def __init__(self, column_name: str, table_name: Optional[str] = None):
+    def __init__(self, column_name: str, table_name: Optional[str] = None, field: Any = None):
         self.column_name = column_name
         self.table_name = table_name
+        # The FieldDescriptor this column came from, used to convert query
+        # parameters (e.g. datetime / JSON) the same way values are stored.
+        self.field = field
 
     def full_name(self) -> str:
         if self.table_name:

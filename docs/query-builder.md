@@ -8,6 +8,16 @@ This document details the fluent `QueryBuilder` API, AST query construction, par
 
 The `QueryBuilder` provides a type-safe, chainable interface for building SQL queries.
 
+Builders are **immutable**: every chained call returns a new builder, so a base query can be reused safely:
+
+```python
+adults = User.where(User.age >= 18)
+oldest = await adults.order_by("age", "desc").first()  # does not change `adults`
+everyone = await adults.all()                            # still all adults
+```
+
+Column names, sort directions, join types and `limit`/`offset` values are validated (`ValueError` / `TypeError` on invalid input), so they cannot be used for SQL injection. Values are always sent as bound parameters. The `on` condition of `.join()` is inserted verbatim; never build it from user input.
+
 ```python
 from lunarphase import Model, PrimaryKeyField, StringField, IntegerField
 
@@ -46,7 +56,14 @@ users = await User.where(name="Alice", age=25).all()
 
 # IN Expansion via kwarg (__in)
 users = await User.where(id__in=[1, 2, 3, 4]).all()
+
+# NULL checks: all three compile to "users.email IS NULL"
+users = await User.where(email=None).all()
+users = await User.where(User.email == None).all()
+users = await User.where(User.email.is_null()).all()
 ```
+
+An empty `IN` list matches nothing (it compiles to `1 = 0`, which is valid on every dialect).
 
 ### `.order_by(field: str, direction: str = "asc")`
 

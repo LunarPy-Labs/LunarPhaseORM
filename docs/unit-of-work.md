@@ -6,24 +6,28 @@ This document details session management, identity mapping (`IdentityMap`), atom
 
 ## 1. Identity Map (`IdentityMap`)
 
-The `IdentityMap` maintains in-memory object identity within a session scope. It guarantees that multiple database queries fetching the same record (`table`, `primary_key`) return references to the exact same Python object instance:
+The `IdentityMap` maintains in-memory object identity within a session scope. Inside `async with session.begin():`, multiple queries fetching the same record (`model`, `primary_key`) return the exact same Python object instance:
 
 ```python
-from lunarphase.core.uow import IdentityMap
-from lunarphase import Model, PrimaryKeyField, StringField
+from lunarphase import Model, PrimaryKeyField, StringField, UnitOfWork
 
 class User(Model):
     id = PrimaryKeyField()
     name = StringField()
 
-identity_map = IdentityMap()
+session = UnitOfWork()
 
-# Register or retrieve instance
-user1 = identity_map.get(User, 1)
-user2 = identity_map.get(User, 1)
+async with session.begin():
+    user1 = await User.where(id=1).first()
+    user2 = await User.where(User.name == user1.name).first()
+    assert user1 is user2  # one object per row inside the session
 
-assert user1 is user2  # True! Guarantees single object reference in memory
+    # Instances loaded inside the session are tracked: this change is saved
+    # automatically when the block commits, no register_dirty() needed.
+    user1.name = "Renamed"
 ```
+
+Outside a `begin()` block, every query returns fresh instances.
 
 ---
 
@@ -85,3 +89,23 @@ async def error_rollback_tutorial():
         print("Transaction rolled back safely:", e)
         # Database remains clean and unaffected!
 ```
+
+On rollback, pending registrations are discarded and unsaved changes on tracked instances are reverted (`instance.discard_changes()`).
+
+### Atomic Commits
+
+`commit()` (called when the block exits normally) runs every `INSERT`, `UPDATE` and `DELETE` inside a single database transaction. If any statement fails:
+
+- the database transaction is rolled back, so no partial writes remain;
+- in-memory objects are restored to their pre-commit state (for example, a new object's generated `id` goes back to `None`);
+- the registrations are kept, so you can fix the problem and call `commit()` again.
+
+You can also open a transaction directly on the engine:
+
+```python
+async with engine.transaction():
+    await alice.save()
+    await bob.save()  # both rows are written, or neither
+```
+
+> **MySQL note:** MySQL commits DDL statements (`CREATE`, `ALTER`, `DROP`) implicitly, so they cannot be rolled back.

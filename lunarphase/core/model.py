@@ -1,55 +1,80 @@
 from __future__ import annotations
-from typing import Any, Dict, List, Optional, Set, Type, TypeVar
+
+import copy
+from typing import Any, Callable, Dict, List, Optional, Tuple, Type, TypeVar
+
+from lunarphase._rust import rust_attr
 from lunarphase.core.fields import FieldDescriptor, PrimaryKeyField
 from lunarphase.core.state import create_state_tracker
-from lunarphase.db.engine import get_engine
+from lunarphase.db.engine import DatabaseEngine, get_engine
 from lunarphase.query.builder import QueryBuilder
 
-try:
-    from lunarphase._lunarphase_rs import QueryCompiler as RustQueryCompiler
-    HAS_RUST_COMPILER = True
-except ImportError:
-    HAS_RUST_COMPILER = False
+RustQueryCompiler = rust_attr("QueryCompiler")
+HAS_RUST_COMPILER = RustQueryCompiler is not None
+_COMPILER = RustQueryCompiler() if HAS_RUST_COMPILER else None
 
 M = TypeVar("M", bound="Model")
 
+
 class ModelBase(type):
-    def __new__(cls, name: str, bases: tuple, attrs: dict):
+    #: Concrete (non-abstract) models in definition order; used by the CLI to
+    #: discover models for ``make:migration``.
+    registry: List[type] = []
+
+    def __new__(mcs, name: str, bases: tuple, attrs: dict):
+        is_root = not any(isinstance(base, ModelBase) for base in bases)
+        is_abstract = bool(attrs.get("__abstract__", False))
+        own_fields = {k: v for k, v in attrs.items() if isinstance(v, FieldDescriptor)}
+
+        # Inherited fields; earlier bases win, like normal attribute lookup.
+        # Names redefined in this class body (as a field or not) are skipped.
+        inherited: Dict[str, FieldDescriptor] = {}
+        for base in reversed(bases):
+            for field_name, parent_field in getattr(base, "_fields", {}).items():
+                if field_name not in attrs:
+                    inherited[field_name] = parent_field
+
         fields: Dict[str, FieldDescriptor] = {}
-        primary_key_name = "id"
+        # Each subclass gets its own copy of an inherited descriptor so the
+        # parent's descriptors keep pointing at the parent class/table.
+        for field_name, parent_field in inherited.items():
+            clone = copy.copy(parent_field)
+            attrs[field_name] = clone
+            fields[field_name] = clone
+        for key, value in own_fields.items():
+            value.name = key
+            fields[key] = value
 
-        # Inherit fields from parent base classes
-        for base in bases:
-            if hasattr(base, "_fields"):
-                fields.update(base._fields)
+        own_pk = next((k for k, v in own_fields.items() if v.primary_key), None)
+        primary_key_name = own_pk or next((k for k, f in fields.items() if f.primary_key), None)
 
-        # Collect fields from current class attrs
-        for k, v in list(attrs.items()):
-            if isinstance(v, FieldDescriptor):
-                v.name = k
-                fields[k] = v
-                if v.primary_key:
-                    primary_key_name = k
-
-        # If no primary key declared, add default PrimaryKeyField 'id'
-        if primary_key_name not in fields and name != "Model":
+        # If no primary key is declared or inherited, add PrimaryKeyField 'id'
+        if primary_key_name is None and not is_root:
             pk_field = PrimaryKeyField("id")
             pk_field.name = "id"
-            fields["id"] = pk_field
+            fields = {"id": pk_field, **fields}
             attrs["id"] = pk_field
             primary_key_name = "id"
 
         attrs["_fields"] = fields
-        attrs["_primary_key_name"] = primary_key_name
+        attrs["_primary_key_name"] = primary_key_name or "id"
+        # Only fields that actually convert values pay for conversion on hydrate.
+        attrs["_from_db_converters"] = {
+            k: f.from_db for k, f in fields.items()
+            if type(f).from_db is not FieldDescriptor.from_db
+        }
 
-        if "__tablename__" not in attrs and name != "Model":
+        if "__tablename__" not in attrs and not is_root:
             attrs["__tablename__"] = f"{name.lower()}s"
 
-        new_cls = super().__new__(cls, name, bases, attrs)
+        new_cls = super().__new__(mcs, name, bases, attrs)
 
         # Bind owner class to descriptors
         for field in fields.values():
             field.owner_class = new_cls
+
+        if not is_root and not is_abstract:
+            ModelBase.registry.append(new_cls)
 
         return new_cls
 
@@ -57,16 +82,23 @@ class ModelBase(type):
 class Model(metaclass=ModelBase):
     _fields: Dict[str, FieldDescriptor]
     _primary_key_name: str
+    _from_db_converters: Dict[str, Callable[[Any], Any]]
     __tablename__: str
+    #: True once the row exists in the database (loaded, inserted or saved).
+    _persisted: bool = False
 
     def __init__(self, **kwargs: Any):
+        unknown = [k for k in kwargs if k not in self._fields]
+        if unknown:
+            raise TypeError(
+                f"{type(self).__name__}() got unexpected field(s): {', '.join(sorted(unknown))}"
+            )
         self._state = create_state_tracker()
-        initial_data = {}
-
-        for name, field in self._fields.items():
-            val = kwargs.get(name, field.default)
-            initial_data[name] = val
-
+        self._persisted = False
+        initial_data = {
+            name: kwargs[name] if name in kwargs else field.get_default()
+            for name, field in self._fields.items()
+        }
         self._state.set_initial_state(initial_data)
 
     @property
@@ -76,16 +108,30 @@ class Model(metaclass=ModelBase):
     def get_dirty_changes(self) -> Dict[str, Any]:
         return self._state.get_dirty_changes()
 
+    def discard_changes(self) -> None:
+        """Revert unsaved attribute changes back to the last saved/loaded state."""
+        self._state.revert_changes()
+
     def _hydrate_snapshot(self):
         self._state.hydrate_snapshot()
 
     @classmethod
     def hydrate(cls: Type[M], row: Dict[str, Any]) -> M:
+        converters = cls._from_db_converters
+        if converters:
+            row = dict(row)
+            for key, convert in converters.items():
+                if key in row:
+                    row[key] = convert(row[key])
         instance = cls.__new__(cls)
         instance._state = create_state_tracker()
         instance._state.set_initial_state(row)
+        instance._persisted = True
         return instance
 
+    # ------------------------------------------------------------------
+    # Query shortcuts
+    # ------------------------------------------------------------------
     @classmethod
     def query(cls: Type[M]) -> QueryBuilder[M]:
         return QueryBuilder(cls)
@@ -93,6 +139,18 @@ class Model(metaclass=ModelBase):
     @classmethod
     def where(cls: Type[M], *conditions: Any, **kwargs: Any) -> QueryBuilder[M]:
         return QueryBuilder(cls).where(*conditions, **kwargs)
+
+    @classmethod
+    def select(cls: Type[M], *fields: Any) -> QueryBuilder[M]:
+        return QueryBuilder(cls).select(*fields)
+
+    @classmethod
+    def order_by(cls: Type[M], field: Any, direction: str = "asc") -> QueryBuilder[M]:
+        return QueryBuilder(cls).order_by(field, direction)
+
+    @classmethod
+    def with_relations(cls: Type[M], *relations: str) -> QueryBuilder[M]:
+        return QueryBuilder(cls).with_relations(*relations)
 
     @classmethod
     def all(cls: Type[M]):
@@ -108,48 +166,63 @@ class Model(metaclass=ModelBase):
         await instance.save()
         return instance
 
-    async def save(self) -> bool:
-        engine = get_engine()
+    # ------------------------------------------------------------------
+    # Persistence
+    # ------------------------------------------------------------------
+    def _pk_for_where(self) -> Any:
+        """Primary key identifying the stored row (the saved value if the PK was edited)."""
         pk_name = self._primary_key_name
-        pk_val = getattr(self, pk_name, None)
+        if pk_name in self._state.dirty_fields():
+            return self._state.get_snapshot_dict().get(pk_name)
+        return self._state.get_field(pk_name)
 
-        # Case 1: New record (INSERT)
-        if pk_val is None:
-            data = self._state.get_current_dict()
-            if pk_name in data and data[pk_name] is None:
-                del data[pk_name]
-
-            cols = list(data.keys())
-            vals = [data[c] for c in cols]
-
-            if HAS_RUST_COMPILER:
-                compiler = RustQueryCompiler()
-                sql = compiler.compile_insert(self.__tablename__, cols, engine.dialect)
-            else:
-                ph = ", ".join(["?"] * len(cols))
-                sql = f"INSERT INTO {self.__tablename__} ({', '.join(cols)}) VALUES ({ph})"
-
-            last_id = await engine.execute_insert(sql, tuple(vals))
-            if last_id and pk_name in self._fields:
-                setattr(self, pk_name, last_id)
-            self._hydrate_snapshot()
+    async def save(self, engine: Optional[DatabaseEngine] = None) -> bool:
+        engine = engine or get_engine()
+        if not self._persisted:
+            await self._insert(engine)
             return True
+        return await self._update(engine)
 
-        # Case 2: Existing record (UPDATE dirty fields only)
-        if not self.is_dirty:
-            return False # Zero unnecessary SQL execution
+    async def _insert(self, engine: DatabaseEngine) -> None:
+        pk_name = self._primary_key_name
+        data = self._state.get_current_dict()
+        pk_provided = data.get(pk_name) is not None
+        cols = [c for c in self._fields if c in data and (pk_provided or c != pk_name)]
+        dialect = engine.dialect
+        vals = [self._fields[c].to_db(data[c], dialect) for c in cols]
 
-        changes = self.get_dirty_changes()
+        if not cols:
+            if dialect == "mysql":
+                sql = f"INSERT INTO {self.__tablename__} () VALUES ()"
+            else:
+                sql = f"INSERT INTO {self.__tablename__} DEFAULT VALUES"
+        elif HAS_RUST_COMPILER:
+            sql = _COMPILER.compile_insert(self.__tablename__, cols, dialect)
+        else:
+            ph = ", ".join(["?"] * len(cols))
+            sql = f"INSERT INTO {self.__tablename__} ({', '.join(cols)}) VALUES ({ph})"
+
+        last_id = await engine.execute_insert(sql, tuple(vals), pk_name=pk_name)
+        # Only adopt the generated id when the caller did not supply one
+        # (SQLite's lastrowid is the rowid, not a user-provided text key).
+        if not pk_provided and last_id is not None and pk_name in self._fields:
+            self._state.set_field(pk_name, last_id)
+        self._persisted = True
+        self._hydrate_snapshot()
+
+    async def _update(self, engine: DatabaseEngine) -> bool:
+        changes = {k: v for k, v in self._state.get_dirty_changes().items() if k in self._fields}
         if not changes:
-            return False
+            return False  # Zero unnecessary SQL execution
 
+        pk_name = self._primary_key_name
+        dialect = engine.dialect
         cols = list(changes.keys())
-        vals = [changes[c] for c in cols]
-        vals.append(pk_val) # Primary key parameter for WHERE clause
+        vals = [self._fields[c].to_db(changes[c], dialect) for c in cols]
+        vals.append(self._pk_for_where())  # Primary key parameter for WHERE clause
 
         if HAS_RUST_COMPILER:
-            compiler = RustQueryCompiler()
-            sql = compiler.compile_update(self.__tablename__, cols, pk_name, engine.dialect)
+            sql = _COMPILER.compile_update(self.__tablename__, cols, pk_name, dialect)
         else:
             set_str = ", ".join([f"{c} = ?" for c in cols])
             sql = f"UPDATE {self.__tablename__} SET {set_str} WHERE {pk_name} = ?"
@@ -158,21 +231,36 @@ class Model(metaclass=ModelBase):
         self._hydrate_snapshot()
         return True
 
-    async def delete(self) -> bool:
-        engine = get_engine()
+    async def delete(self, engine: Optional[DatabaseEngine] = None) -> bool:
+        if not self._persisted:
+            return False
+        engine = engine or get_engine()
         pk_name = self._primary_key_name
-        pk_val = getattr(self, pk_name, None)
+        pk_val = self._pk_for_where()
         if pk_val is None:
             return False
 
         if HAS_RUST_COMPILER:
-            compiler = RustQueryCompiler()
-            sql = compiler.compile_delete(self.__tablename__, pk_name, engine.dialect)
+            sql = _COMPILER.compile_delete(self.__tablename__, pk_name, engine.dialect)
         else:
             sql = f"DELETE FROM {self.__tablename__} WHERE {pk_name} = ?"
 
         await engine.execute(sql, (pk_val,))
+        # A later save() inserts the row again.
+        self._persisted = False
         return True
+
+    # ------------------------------------------------------------------
+    # Unit of Work support
+    # ------------------------------------------------------------------
+    def _memento(self) -> Tuple[bool, Dict[str, Any], Any]:
+        return (self._persisted, self._state.get_snapshot_dict(), self._state.get_field(self._primary_key_name))
+
+    def _restore(self, memento: Tuple[bool, Dict[str, Any], Any]) -> None:
+        persisted, snapshot, pk_val = memento
+        self._persisted = persisted
+        self._state.set_field(self._primary_key_name, pk_val)
+        self._state.restore_snapshot(snapshot)
 
     def __repr__(self) -> str:
         pk_val = getattr(self, self._primary_key_name, None)
