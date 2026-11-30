@@ -37,6 +37,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
     - Siblings are tracked with weak references.
     - Turn it off per query with `query.sibling_loading(False)`.
     - `instance.clear_relation_cache()` forgets cached relations.
+  - **Set operations:** `union()`, `union_all()`, `intersect()` and `except_()`.
+    - Evaluated strictly left to right on every database.
+    - Members can have their own `order_by()` / `limit()`.
+    - The result supports `order_by()`, `limit()`, `count()` and `values()`, and can be used as a subquery.
+  - **CTEs:** `query.cte("name")` with `from_cte()`, `join(cte)`, `with_cte()` and `cte.select()`.
+    - Recursive CTEs (`cte("tree", recursive=True).union_all(...)`) for trees and hierarchies.
+    - A CTE read with `from_cte()` hydrates as model instances.
+  - **JSON paths:** `Product.attrs["dims"]["w"]` and `Product.attrs["tags"][0]`.
+    - Usable in `where()`, `order_by()`, `group_by()`, `select()` / `values()` (decoded into Python values) and aggregates.
+    - Comparisons respect JSON types on SQLite, PostgreSQL and MySQL.
+    - `== None` matches both a missing key and JSON `null`.
   - **Subqueries and raw SQL:**
     - Subqueries in `in_()` and `not_in()`.
     - `Raw("sql ?", value)` conditions.

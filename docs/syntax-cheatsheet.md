@@ -191,6 +191,9 @@ users_with_posts = await User.with_relations("posts").all()
 | `~(cond)` | `NOT (cond)` | `User.where(~(User.country == "ID"))` |
 | `User.field.in_(subquery)` | `field IN (SELECT ...)` | `User.where(User.id.in_(Order.query().select(Order.user_id)))` |
 | `Raw("sql ?", value)` | `(sql ?)` | `User.where(Raw("lower(name) = ?", "ada"))` |
+| `Product.attrs["a"]["b"] > 1` | JSON path (per dialect) | `Product.where(Product.attrs["dims"]["w"] > 100)` |
+| `q1.union(q2)` / `.union_all` / `.intersect` / `.except_` | `q1 UNION q2` | `User.where(city="Paris").union(User.where(User.age >= 18))` |
+| `q.cte("name")` + `from_cte()` / `join()` | `WITH name AS (...)` | `User.query().from_cte(User.where(User.age >= 18).cte("adults"))` |
 
 ```python
 # Aggregates & grouping (values() returns dicts)

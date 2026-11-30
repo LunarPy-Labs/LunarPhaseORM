@@ -227,3 +227,85 @@ users = await User.raw("SELECT * FROM users WHERE created_at > ? ORDER BY id", [
 ```
 
 Raw SQL text is never escaped. Only ever pass values through the parameters, never by formatting them into the string.
+
+---
+
+## 9. Set Operations (UNION / INTERSECT / EXCEPT)
+
+```python
+paris = User.where(city="Paris")
+adults = User.where(User.age >= 18)
+
+users = await paris.union(adults).order_by("name").limit(20).all()   # duplicates removed
+users = await paris.union_all(adults).all()                          # duplicates kept
+users = await paris.intersect(adults).all()
+users = await paris.except_(adults).all()
+total = await paris.union(adults).count()
+```
+
+- Operators apply strictly **left to right** on every database (`a.union(b).intersect(c)` means `(a UNION b) INTERSECT c`). SQLite and PostgreSQL/MySQL disagree on operator precedence, so the left side is wrapped in a subquery when the operator changes.
+- `order_by()` on a compound query takes result column names (`"name"` or `User.name`), not qualified names.
+- Members may have their own `order_by()` / `limit()` (e.g. "the 3 newest from each group"); they are wrapped as subqueries automatically.
+- Rows hydrate as the first query's model. Use `.values()` for dicts, and compound queries also work as subqueries (`User.id.in_(...)`).
+- MySQL supports `INTERSECT` and `EXCEPT` from 8.0.31.
+
+---
+
+## 10. Common Table Expressions (WITH)
+
+```python
+# A named subquery, read like a table. It is aliased as the model's table,
+# so model fields keep working in conditions.
+adults = User.where(User.age >= 18).cte("adults")
+users = await User.query().from_cte(adults).where(User.city == "Paris").all()
+
+# Join a CTE and use its columns via .c
+users = await User.query().join(adults, on=adults.c.id == User.id).all()
+
+# As a subquery
+users = await User.where(User.id.in_(adults.select("id"))).all()
+```
+
+### Recursive CTEs (trees, hierarchies)
+
+```python
+# Every category below "electronics", at any depth
+root = await Category.where(name="electronics").first()
+tree = Category.where(Category.id == root.id).cte("tree", recursive=True)
+tree = tree.union_all(Category.query().join(tree, on=Category.parent_id == tree.c.id))
+
+subtree = await Category.query().from_cte(tree).all()
+```
+
+`from_cte()` and `join(cte)` add the CTE to the query's `WITH` clause automatically; use `.with_cte(cte)` when a CTE is only referenced elsewhere, such as in a condition.
+
+---
+
+## 11. JSON Paths
+
+Index a `JSONField` to query values inside the JSON document:
+
+```python
+attrs = Product.attrs
+
+await Product.where(attrs["color"] == "red").all()
+await Product.where(attrs["dims"]["w"] > 100).all()          # nested keys
+await Product.where(attrs["tags"][0] == "sale").all()        # array index
+await Product.where(attrs["price"].between(10, 50)).all()
+await Product.where(attrs["color"].in_(["red", "blue"])).all()
+await Product.where(attrs["name"].like("lamp%")).all()
+await Product.where(attrs["discount"] == None).all()         # missing key or JSON null
+
+# Select, order, group and aggregate; values() returns decoded Python values
+rows = await (
+    Product.query()
+    .group_by(attrs["color"])
+    .order_by(attrs["color"])
+    .values(attrs["color"].as_("color"), Count(), Sum(attrs["price"]).as_("total"))
+)
+```
+
+- Comparisons respect JSON types on every database: numbers compare as numbers (`120.5 > 25`), strings as strings, `True` matches JSON `true`.
+- Path keys may contain letters, digits, `_` and `-`; array indexes are non-negative integers.
+- Compiles to `json_extract` (SQLite), `jsonb #>` (PostgreSQL) and `JSON_EXTRACT` (MySQL). On PostgreSQL, `Sum` / `Avg` / `Min` / `Max` over a JSON path aggregate numeric values only.
+

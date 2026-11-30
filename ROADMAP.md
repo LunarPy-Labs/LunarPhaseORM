@@ -41,14 +41,14 @@ May - Jun               Jul - Aug           Sep - Oct           Nov - Dec       
 
 ### 🔷 Phase 7: Advanced Query Operators & JSON Aggregations (v0.3.0)
 - **Target Timeline**: November 2026 – Desember 2026 *(1 - 1.5 Bulan)*
-- **Status**: 🟡 In progress
+- **Status**: ✅ Done (pending release as v0.3.0)
 - [x] Boolean logic: `OR` / `NOT` and grouping (`|`, `&`, `~`, `or_where()`, `and_()` / `or_()` / `not_()`).
 - [x] Aggregations: `GROUP BY`, `HAVING`, `DISTINCT`, `COUNT` / `SUM` / `AVG` / `MIN` / `MAX`, `values()`.
 - [x] Bulk writes: `bulk_create()`, `query.update()`, `query.delete()`.
 - [x] Subqueries and raw SQL expression blending (`in_(subquery)`, `Raw(...)`, `Model.raw()`).
 - [x] Automatic batching of relation access in sequential loops ("sibling loading").
-- [ ] `UNION`, `INTERSECT`, and CTEs (`WITH` clauses).
-- [ ] JSON path query operators (`JSON_EXTRACT`, JSON arrow `->` operators).
+- [x] `UNION` / `UNION ALL` / `INTERSECT` / `EXCEPT`, and CTEs (`WITH`, including `WITH RECURSIVE`).
+- [x] JSON path query operators (`json_extract` / `jsonb #>` / `JSON_EXTRACT`, per dialect).
 
 ### 🔷 Phase 8: Web Framework Integrations & Middlewares (v0.4.0)
 - **Target Timeline**: Januari 2027 *(1 Bulan)*
