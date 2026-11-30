@@ -65,6 +65,13 @@ class LvTag(Model):
     label = StringField()
 
 
+class LvCategory(Model):
+    __tablename__ = "lv_categories"
+    id = PrimaryKeyField()
+    name = StringField()
+    parent_id = IntegerField()
+
+
 class LvAlter(Model):
     __tablename__ = "lv_alter"
     id = PrimaryKeyField()
@@ -72,8 +79,8 @@ class LvAlter(Model):
     note = StringField(nullable=False)
 
 
-MODELS = [LvAuthor, LvPost, LvTag]
-TABLES = ["lv_posts", "lv_authors", "lv_tags", "lv_alter"]
+MODELS = [LvAuthor, LvPost, LvTag, LvCategory]
+TABLES = ["lv_posts", "lv_authors", "lv_tags", "lv_categories", "lv_alter"]
 
 
 async def _drop_tables(engine):
@@ -273,3 +280,74 @@ async def test_phase7_queries_on_server(db):
     assert await LvPost.where(title="ada post").count() == 2
     assert await LvPost.where(LvPost.author_id == ids["Bob"]).delete() == 1
     assert await LvPost.query().count() == 2
+
+
+@pytest.mark.asyncio
+async def test_json_paths_on_server(db):
+    await LvAuthor.bulk_create([
+        {"name": "lamp", "meta": {"color": "red", "price": 25, "dims": {"w": 10}, "tags": ["home"], "eco": True}},
+        {"name": "desk", "meta": {"color": "brown", "price": 120.5, "dims": {"w": 140}, "tags": ["office"], "eco": False}},
+        {"name": "pen", "meta": {"color": "red", "price": 2, "dims": None, "tags": []}},
+        {"name": "rock", "meta": {}},
+    ])
+    meta = LvAuthor.meta
+
+    async def names(*conds):
+        return sorted(a.name for a in await LvAuthor.where(*conds).all())
+
+    assert await names(meta["color"] == "red") == ["lamp", "pen"]
+    assert await names(meta["price"] > 20) == ["desk", "lamp"]  # numeric comparison
+    assert await names(meta["dims"]["w"] >= 100) == ["desk"]
+    assert await names(meta["tags"][0] == "home") == ["lamp"]
+    assert await names(meta["eco"] == True) == ["lamp"]  # noqa: E712
+    assert await names(meta["color"].in_(["brown", "red"])) == ["desk", "lamp", "pen"]
+    assert await names(meta["price"].between(2, 25)) == ["lamp", "pen"]
+    assert await names(meta["color"].like("b%")) == ["desk"]
+    assert await names(meta["dims"] == None) == ["pen", "rock"]  # noqa: E711  missing key + JSON null
+    assert await names(meta["dims"].is_not_null()) == ["desk", "lamp"]
+
+    rows = await (
+        LvAuthor.query().where(meta["price"].is_not_null()).order_by(meta["price"], "desc")
+        .values("name", meta["dims"].as_("dims"), meta["tags"].as_("tags"), meta["eco"].as_("eco"))
+    )
+    assert rows == [
+        {"name": "desk", "dims": {"w": 140}, "tags": ["office"], "eco": False},
+        {"name": "lamp", "dims": {"w": 10}, "tags": ["home"], "eco": True},
+        {"name": "pen", "dims": None, "tags": [], "eco": None},
+    ]
+
+    from lunarphase import Count, Sum
+
+    by_color = await (
+        LvAuthor.query().where(meta["color"].is_not_null()).group_by(meta["color"]).order_by(meta["color"])
+        .values(meta["color"].as_("color"), Count(), Sum(meta["price"]).as_("total"))
+    )
+    assert [(r["color"], int(r["count"]), float(r["total"])) for r in by_color] == [("brown", 1, 120.5), ("red", 2, 27.0)]
+
+
+@pytest.mark.asyncio
+async def test_set_operations_and_recursive_cte_on_server(db):
+    await LvAuthor.bulk_create([{"name": n, "active": a} for n, a in (("Ada", True), ("Bob", False), ("Cy", True))])
+    actives = LvAuthor.where(LvAuthor.active == True)  # noqa: E712
+    named_a_or_b = LvAuthor.where(LvAuthor.name.in_(["Ada", "Bob"]))
+
+    async def names(q):
+        return sorted(a.name for a in await q.all())
+
+    assert await names(actives.union(named_a_or_b)) == ["Ada", "Bob", "Cy"]
+    assert len(await actives.union_all(named_a_or_b).all()) == 4
+    assert await names(actives.intersect(named_a_or_b)) == ["Ada"]
+    assert await names(actives.except_(named_a_or_b)) == ["Cy"]
+    assert [a.name for a in await actives.union(named_a_or_b).order_by("name", "desc").limit(1).all()] == ["Cy"]
+
+    root = await LvCategory.create(name="electronics")
+    computers = await LvCategory.create(name="computers", parent_id=root.id)
+    await LvCategory.create(name="laptops", parent_id=computers.id)
+    await LvCategory.create(name="garden")
+    tree = LvCategory.where(LvCategory.id == root.id).cte("tree", recursive=True)
+    tree = tree.union_all(LvCategory.query().join(tree, on=LvCategory.parent_id == tree.c.id))
+    walked = await LvCategory.query().from_cte(tree).order_by("id").all()
+    assert [c.name for c in walked] == ["electronics", "computers", "laptops"]
+
+    adults = LvAuthor.where(LvAuthor.active == True).cte("act")  # noqa: E712
+    assert sorted(a.name for a in await LvAuthor.where(LvAuthor.id.in_(adults.select("id"))).all()) == ["Ada", "Cy"]

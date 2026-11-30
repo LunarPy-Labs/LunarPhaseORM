@@ -177,6 +177,67 @@ class Arithmetic(Comparable, ASTNode):
         return f"<Arithmetic ({self.left} {self.op} {self.right})>"
 
 
+_JSON_KEY_RE = re.compile(r"^[A-Za-z0-9_\-]+$")
+
+
+class JSONPath(Comparable, ASTNode):
+    """A value inside a JSON column: ``Product.attrs["dims"]["w"]``, ``Post.meta["tags"][0]``.
+
+    Compiles per dialect (SQLite ``json_extract``, PostgreSQL ``jsonb #>``,
+    MySQL ``JSON_EXTRACT``). Comparisons respect JSON types: numbers compare
+    as numbers and strings as strings. ``== None`` / ``is_null()`` match both
+    a missing key and an explicit JSON ``null``.
+    """
+
+    def __init__(self, field: Any, path: Sequence[Any] = (), alias: Optional[str] = None):
+        self.field = field
+        self.path: Tuple[Any, ...] = tuple(path)
+        self.alias = None
+        if alias is not None:
+            self._set_alias(alias)
+
+    def __getitem__(self, key: Any) -> "JSONPath":
+        if isinstance(key, bool) or not isinstance(key, (str, int)):
+            raise TypeError(f"JSON path keys must be strings or array indexes, got {key!r}")
+        if isinstance(key, int) and key < 0:
+            raise ValueError(f"JSON array indexes must be >= 0, got {key}")
+        if isinstance(key, str) and not _JSON_KEY_RE.match(key):
+            raise ValueError(f"Unsupported JSON key {key!r}: use letters, digits, '_' or '-'")
+        return JSONPath(self.field, self.path + (key,), self.alias)
+
+    def _set_alias(self, alias: str) -> None:
+        if not isinstance(alias, str) or not _ALIAS_RE.match(alias):
+            raise ValueError(f"Invalid alias: {alias!r}")
+        self.alias = alias
+
+    def as_(self, alias: str) -> "JSONPath":
+        clone = copy.copy(self)
+        clone._set_alias(alias)
+        return clone
+
+    @property
+    def alias_name(self) -> str:
+        if self.alias:
+            return self.alias
+        return "_".join([str(self.field.name), *(str(p) for p in self.path)])
+
+    def json_path(self) -> str:
+        """SQL/JSON path for SQLite and MySQL, e.g. ``$."dims"."w"`` or ``$."tags"[0]``."""
+        return "$" + "".join(f"[{p}]" if isinstance(p, int) else f'."{p}"' for p in self.path)
+
+    def pg_path(self) -> str:
+        """PostgreSQL text-array path, e.g. ``{dims,w}``."""
+        return "{" + ",".join(str(p) for p in self.path) + "}"
+
+    def _operand(self) -> ASTNode:
+        if not self.path:
+            raise ValueError("Index a JSON column first, e.g. Product.attrs['color']")
+        return self
+
+    def __repr__(self) -> str:
+        return f"<JSONPath {getattr(self.field, 'name', '?')}{list(self.path)}>"
+
+
 class Aggregate(Comparable, ASTNode):
     """An aggregate function: usable in ``select()``, ``having()`` and ``order_by()``.
 

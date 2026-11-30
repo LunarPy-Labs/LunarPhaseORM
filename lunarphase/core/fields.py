@@ -3,7 +3,7 @@ import json
 from datetime import date, datetime
 from typing import Any, Optional
 
-from lunarphase.core.ast import ASTNode, ColumnRef, Comparable
+from lunarphase.core.ast import ASTNode, ColumnRef, Comparable, JSONPath
 
 # Defaults of these types are deep-copied per instance so instances never share
 # (and silently mutate) the same container.
@@ -143,6 +143,10 @@ class DateTimeField(FieldDescriptor):
 class JSONField(FieldDescriptor):
     def __init__(self, name: Optional[str] = None, nullable: bool = True, default: Any = None):
         super().__init__(name=name, primary_key=False, nullable=nullable, default=default, data_type="JSON")
+
+    def __getitem__(self, key: Any) -> JSONPath:
+        """Path into the JSON value for queries: ``Product.attrs["dims"]["w"] > 10``."""
+        return JSONPath(self)[key]
 
     def to_db(self, value: Any, dialect: str = "sqlite") -> Any:
         if value is None:
