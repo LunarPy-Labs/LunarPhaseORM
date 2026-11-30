@@ -4,6 +4,15 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+  # Build (but never publish) on PRs that touch packaging, so a broken
+  # release build is caught before a release is cut.
+  pull_request:
+    branches: [ main ]
+    paths:
+      - '.github/workflows/pypi-publish.yml'
+      - 'pyproject.toml'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
 
 permissions:
   contents: read
@@ -26,7 +35,8 @@ jobs:
           # macOS Apple Silicon (arm64) & Intel (x86_64)
           - os: macos-15-intel
             target: x86_64
-          - os: macos-14
+          # macos-14 images were retired; macos-latest is Apple Silicon.
+          - os: macos-latest
             target: aarch64
 
           # Windows x86_64
@@ -34,11 +44,14 @@ jobs:
             target: x64
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-python@v5
+      # The wheels are abi3 (cp39-abi3, set by pyo3's abi3-py39 feature), so
+      # the host interpreter version does not change the output. 3.9 is no
+      # longer available on ubuntu-latest (26.04).
+      - uses: actions/setup-python@v6
         with:
-          python-version: '3.9'
+          python-version: '3.12'
 
       - name: Build wheels via Maturin Action
         uses: PyO3/maturin-action@v1
@@ -57,11 +70,11 @@ jobs:
     name: Build source distribution (sdist)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
-          python-version: '3.9'
+          python-version: '3.12'
 
       - name: Build sdist via Maturin Action
         uses: PyO3/maturin-action@v1
@@ -79,7 +92,8 @@ jobs:
     name: Publish package to PyPI
     runs-on: ubuntu-latest
     needs: [build-wheels, build-sdist]
-    
+    if: github.event_name != 'pull_request'
+
     environment:
       name: pypi
       url: https://pypi.org/p/lunarphase-orm
