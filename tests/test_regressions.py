@@ -606,6 +606,7 @@ def test_postgres_column_types_and_defaults():
     assert fields["id"]["column_ddl"] == "id SERIAL PRIMARY KEY"
     assert fields["at"]["column_ddl"] == "at TIMESTAMP"
     assert fields["active"]["column_ddl"] == "active BOOLEAN DEFAULT FALSE"
+    assert fields["meta"]["column_ddl"] == "meta JSONB"  # json has no equality operator (UNION, DISTINCT)
 
 
 # ---------------------------------------------------------------------------

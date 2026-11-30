@@ -15,6 +15,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Using Python's `and`, `or` or `not` on a query condition (e.g. `where(a and b)`) raises `TypeError`. Previously one of the conditions was silently dropped.
 - `save()` and `delete()` on a stored instance that has no primary key value raise `ValueError` instead of running `... WHERE id = NULL`, which matched nothing.
 - `count()` on a query with `group_by()` or `distinct()` counts groups / distinct rows.
+- On PostgreSQL, migrations create `JSONField` columns as `JSONB` instead of `JSON`. PostgreSQL's `json` type has no equality operator, so `UNION`, `INTERSECT`, `EXCEPT`, `DISTINCT` and `GROUP BY` fail on tables that use it.
+  - JSON path queries also work on existing `json` columns.
+  - To use set operations on an existing table, convert the column: `ALTER TABLE t ALTER COLUMN c TYPE jsonb USING c::jsonb`.
 - Linux wheels target manylinux2014 (glibc 2.17). Since 0.1.3 the x86_64 wheel required glibc 2.34 or newer. Older distributions (Ubuntu 20.04, Debian 11, Amazon Linux 2, RHEL 8) therefore fell back to the source distribution and needed a Rust toolchain to install.
 
 ### Added

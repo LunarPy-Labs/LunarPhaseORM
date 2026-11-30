@@ -148,6 +148,12 @@ class JSONField(FieldDescriptor):
         """Path into the JSON value for queries: ``Product.attrs["dims"]["w"] > 10``."""
         return JSONPath(self)[key]
 
+    def db_type(self, dialect: str = "sqlite") -> str:
+        # PostgreSQL's `json` type has no equality operator, so UNION,
+        # INTERSECT, EXCEPT, DISTINCT and GROUP BY fail on tables using it;
+        # `jsonb` supports them (and indexing).
+        return "JSONB" if dialect == "postgres" else self.data_type
+
     def to_db(self, value: Any, dialect: str = "sqlite") -> Any:
         if value is None:
             return None

@@ -248,6 +248,7 @@ total = await paris.union(adults).count()
 - Members may have their own `order_by()` / `limit()` (e.g. "the 3 newest from each group"); they are wrapped as subqueries automatically.
 - Rows hydrate as the first query's model. Use `.values()` for dicts, and compound queries also work as subqueries (`User.id.in_(...)`).
 - MySQL supports `INTERSECT` and `EXCEPT` from 8.0.31.
+- PostgreSQL: `UNION` / `INTERSECT` / `EXCEPT` (and `DISTINCT`) need comparable columns. Migrations create `JSONField` as `JSONB`, which is comparable. A table with an older `json` column needs `ALTER TABLE t ALTER COLUMN c TYPE jsonb USING c::jsonb`, or use `union_all()`.
 
 ---
 
