@@ -12,10 +12,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Using Python's `and`, `or` or `not` on a query condition (e.g. `where(a and b)`) raises `TypeError`. Previously one of the conditions was silently dropped.
+- `save()` and `delete()` on a stored instance that has no primary key value raise `ValueError` instead of running `... WHERE id = NULL`, which matched nothing.
+- `count()` on a query with `group_by()` or `distinct()` counts groups / distinct rows.
 - Linux wheels target manylinux2014 (glibc 2.17). Since 0.1.3 the x86_64 wheel required glibc 2.34 or newer. Older distributions (Ubuntu 20.04, Debian 11, Amazon Linux 2, RHEL 8) therefore fell back to the source distribution and needed a Rust toolchain to install.
 
 ### Added
 
+- **Query builder (roadmap phase 7):**
+  - **Conditions:**
+    - Combine conditions with `&`, `|` and `~`, or with `and_()`, `or_()` and `not_()`.
+    - `or_where()`.
+    - New operators `not_in()`, `not_like()` and `between()`.
+    - Column-to-column comparisons and arithmetic (`Post.views + 1`).
+  - **Aggregates:**
+    - `Count`, `Sum`, `Avg`, `Min` and `Max` expressions.
+    - `group_by()`, `having()`, `distinct()`, and `values()`, which returns dicts.
+    - Scalar `sum()`, `avg()`, `min()` and `max()`.
+  - **Bulk writes:**
+    - `Model.bulk_create()` (multi-row `INSERT`; generated ids on PostgreSQL and SQLite 3.35+).
+    - `query.update(**values)` and `query.delete()`, which return affected row counts.
+  - **Subqueries and raw SQL:**
+    - Subqueries in `in_()` and `not_in()`.
+    - `Raw("sql ?", value)` conditions.
+    - `Model.raw(sql, params)`.
+    - `join(on=Post.author_id == Author.id)` accepts conditions.
 - `mysql` and `postgres` extras, e.g. `pip install "lunarphase-orm[postgres]"`. The `mysql` extra also installs `cryptography`, which MySQL 8's default authentication needs without TLS. Missing-driver errors now point to these extras.
 
 ### Removed

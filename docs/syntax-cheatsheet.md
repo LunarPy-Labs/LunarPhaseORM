@@ -183,6 +183,26 @@ users_with_posts = await User.with_relations("posts").all()
 | `User.field.like("%val%")` | `field LIKE ?` | `User.where(User.email.like("%@gmail.com"))` |
 | `User.field.is_null()` | `field IS NULL` | `User.where(User.metadata.is_null())` |
 | `User.field.is_not_null()` | `field IS NOT NULL` | `User.where(User.email.is_not_null())` |
+| `User.field.not_in([a, b])` | `field NOT IN (?, ?)` | `User.where(User.id.not_in([1, 2]))` |
+| `User.field.not_like(p)` | `field NOT LIKE ?` | `User.where(User.email.not_like("%@test.%"))` |
+| `User.field.between(a, b)` | `field BETWEEN ? AND ?` | `User.where(User.age.between(18, 30))` |
+| `(cond1) & (cond2)` | `cond1 AND cond2` | `User.where((User.age > 18) & (User.vip == True))` |
+| `(cond1) \| (cond2)` | `cond1 OR cond2` | `User.where((User.role == "admin") \| (User.vip == True))` |
+| `~(cond)` | `NOT (cond)` | `User.where(~(User.country == "ID"))` |
+| `User.field.in_(subquery)` | `field IN (SELECT ...)` | `User.where(User.id.in_(Order.query().select(Order.user_id)))` |
+| `Raw("sql ?", value)` | `(sql ?)` | `User.where(Raw("lower(name) = ?", "ada"))` |
+
+```python
+# Aggregates & grouping (values() returns dicts)
+from lunarphase import Count, Sum
+total = await Order.where(status="paid").sum(Order.total)
+rows = await Order.query().group_by(Order.user_id).having(Count() > 3).values(Order.user_id, Count())
+
+# Bulk writes
+await User.bulk_create([{"name": "Ada"}, {"name": "Bob"}])
+await Post.where(Post.id == 1).update(views=Post.views + 1)
+await Session.where(Session.expired == True).delete()
+```
 
 ---
 
