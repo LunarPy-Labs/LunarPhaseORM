@@ -4,19 +4,19 @@ on:
   release:
     types: [published]
   workflow_dispatch:
-  # Build (but never publish) on PRs that touch packaging, so a broken
-  # release build is caught before a release is cut.
+  # Build and check (but never publish) on PRs that touch packaging, so a
+  # broken release build is caught before a release is cut.
   pull_request:
     branches: [ main ]
     paths:
       - '.github/workflows/pypi-publish.yml'
+      - '.github/scripts/smoke_test.py'
       - 'pyproject.toml'
       - 'Cargo.toml'
       - 'Cargo.lock'
 
 permissions:
   contents: read
-  id-token: write
 
 jobs:
   build-wheels:
@@ -59,9 +59,13 @@ jobs:
           target: ${{ matrix.target }}
           args: --release --out dist --find-interpreter
           sccache: 'true'
+          # Build Linux wheels in the manylinux2014 container (glibc 2.17) so
+          # they install on older distributions instead of requiring glibc
+          # 2.34+ and falling back to a Rust source build. Ignored elsewhere.
+          manylinux: '2014'
 
       - name: Upload wheel artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: wheels-${{ matrix.os }}-${{ matrix.target }}
           path: dist/*.whl
@@ -83,24 +87,62 @@ jobs:
           args: --out dist
 
       - name: Upload sdist artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: sdist
           path: dist/*.tar.gz
 
+  check-dist:
+    name: Check distributions
+    needs: [build-wheels, build-sdist]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v7
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: List distributions
+        run: ls -l dist
+
+      - name: Check package metadata
+        run: pipx run twine check --strict dist/*
+
+      - name: Linux wheels target manylinux2014 (glibc 2.17)
+        run: |
+          ls dist/*manylinux_2_17_x86_64*.whl
+          ls dist/*manylinux_2_17_aarch64*.whl
+
+      # Debian 11 ships glibc 2.31, older than the 2.34 the previous wheels needed.
+      - name: Install the Linux wheel on Debian 11 and smoke-test it
+        run: |
+          docker run --rm -v "$PWD:/src:ro" python:3.9-slim-bullseye sh -euc '
+            pip install --quiet --disable-pip-version-check /src/dist/*manylinux_2_17_x86_64*.whl
+            python /src/.github/scripts/smoke_test.py
+          '
+
   publish-pypi:
     name: Publish package to PyPI
-    runs-on: ubuntu-latest
-    needs: [build-wheels, build-sdist]
+    needs: [check-dist]
     if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
 
     environment:
       name: pypi
       url: https://pypi.org/p/lunarphase-orm
-      
+
+    # Trusted publishing: PyPI exchanges this OIDC token for a short-lived
+    # upload token, so no API token secret is needed. Requires a trusted
+    # publisher on pypi.org for this repository, workflow and environment.
+    permissions:
+      id-token: write
+
     steps:
       - name: Download all build artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           path: dist
           merge-multiple: true
@@ -108,7 +150,5 @@ jobs:
       - name: Publish package to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
-          user: __token__
-          password: ${{ secrets.PYPI_API_TOKEN }}
           packages-dir: dist/
           skip-existing: true
