@@ -87,3 +87,68 @@ jobs:
 
       - name: cargo clippy
         run: cargo clippy --all-targets -- -D warnings
+
+  databases:
+    name: Live MySQL & PostgreSQL
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: lunarphase
+          MYSQL_DATABASE: lunarphase_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -plunarphase"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: lunarphase
+          POSTGRES_DB: lunarphase_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      LUNARPHASE_TEST_MYSQL_URL: mysql://root:lunarphase@127.0.0.1:3306/lunarphase_test
+      LUNARPHASE_TEST_POSTGRES_URL: postgresql://postgres:lunarphase@127.0.0.1:5432/lunarphase_test
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+
+      - name: Create virtualenv
+        run: |
+          python -m venv .venv
+          echo "VIRTUAL_ENV=$GITHUB_WORKSPACE/.venv" >> "$GITHUB_ENV"
+          echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+
+      - name: Build Rust extension & install drivers and test dependencies
+        run: |
+          python -m pip install --upgrade pip maturin
+          maturin develop --release --extras test,mysql,postgres
+
+      - name: Run live database tests (Rust extension)
+        run: pytest tests/test_live_databases.py -v
+
+      - name: Run live database tests (pure-Python fallback)
+        env:
+          LUNARPHASE_DISABLE_RUST: "1"
+        run: pytest tests/test_live_databases.py -v

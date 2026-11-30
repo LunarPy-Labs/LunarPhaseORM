@@ -273,7 +273,7 @@ class MySQLEngine(DatabaseEngine):
     async def connect(self):
         if not self._pool:
             if aiomysql is None:
-                raise ImportError("aiomysql package is required for MySQL support. Install it with 'pip install aiomysql'.")
+                raise ImportError("aiomysql is required for MySQL support. Install it with 'pip install \"lunarphase-orm[mysql]\"'.")
             self._pool = await aiomysql.create_pool(
                 host=self.host,
                 port=self.port,
@@ -347,7 +347,7 @@ class PostgresEngine(DatabaseEngine):
     async def connect(self):
         if not self._pool:
             if asyncpg is None:
-                raise ImportError("asyncpg package is required for PostgreSQL support. Install it with 'pip install asyncpg'.")
+                raise ImportError("asyncpg is required for PostgreSQL support. Install it with 'pip install \"lunarphase-orm[postgres]\"'.")
             self._pool = await asyncpg.create_pool(self.dsn)
 
     async def disconnect(self):

@@ -9,7 +9,9 @@ Welcome to **LunarPhaseORM**! This step-by-step tutorial guides you through sett
 Install **LunarPhaseORM** from PyPI using `pip`:
 
 ```bash
-pip install lunarphase-orm
+pip install lunarphase-orm               # SQLite support (aiosqlite) included
+pip install "lunarphase-orm[postgres]"   # + asyncpg for PostgreSQL
+pip install "lunarphase-orm[mysql]"      # + aiomysql for MySQL
 ```
 
 ### Installation Verification

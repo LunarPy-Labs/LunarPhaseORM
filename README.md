@@ -36,7 +36,9 @@
 Install LunarPhaseORM from PyPI:
 
 ```bash
-pip install lunarphase-orm
+pip install lunarphase-orm               # SQLite support (aiosqlite) included
+pip install "lunarphase-orm[postgres]"   # + asyncpg for PostgreSQL
+pip install "lunarphase-orm[mysql]"      # + aiomysql for MySQL
 ```
 
 Or build locally with **Maturin**:
