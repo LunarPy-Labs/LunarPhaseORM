@@ -193,9 +193,7 @@ impl StateTracker {
     #[staticmethod]
     pub fn benchmark_pure_rust(count: usize) -> f64 {
         let start = Instant::now();
-        let mut trackers: Vec<NativeRustTracker> = (0..count)
-            .map(NativeRustTracker::new)
-            .collect();
+        let mut trackers: Vec<NativeRustTracker> = (0..count).map(NativeRustTracker::new).collect();
 
         for tracker in &mut trackers {
             tracker.set_field("age", "26");
@@ -216,9 +214,15 @@ impl NativeRustTracker {
     fn new(id: usize) -> Self {
         let mut fields = FxHashMap::default();
         fields.insert("id".to_string(), (id.to_string(), id.to_string()));
-        fields.insert("name".to_string(), ("Alice".to_string(), "Alice".to_string()));
+        fields.insert(
+            "name".to_string(),
+            ("Alice".to_string(), "Alice".to_string()),
+        );
         fields.insert("age".to_string(), ("25".to_string(), "25".to_string()));
-        fields.insert("active".to_string(), ("true".to_string(), "true".to_string()));
+        fields.insert(
+            "active".to_string(),
+            ("true".to_string(), "true".to_string()),
+        );
         Self { fields }
     }
 

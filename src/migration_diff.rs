@@ -90,7 +90,10 @@ impl SchemaDiffEngine {
 
         // Table doesn't exist in DB -> Create Table
         if actual.is_empty() {
-            let defs: Vec<&str> = expected.iter().map(|(_, create, _)| create.as_str()).collect();
+            let defs: Vec<&str> = expected
+                .iter()
+                .map(|(_, create, _)| create.as_str())
+                .collect();
             upgrade.push(format!(
                 "CREATE TABLE IF NOT EXISTS {} ({});",
                 table_name,

@@ -21,6 +21,8 @@ impl QueryCompiler {
     }
 
     /// Compiles SELECT query with pre-allocated buffer
+    // The parameter list is the Python-facing signature; changing it breaks callers.
+    #[allow(clippy::too_many_arguments)]
     #[pyo3(signature = (table, columns, wheres, joins, order_by, limit=None, offset=None, dialect="sqlite"))]
     pub fn compile_select(
         &self,
@@ -47,7 +49,13 @@ impl QueryCompiler {
 
         // JOINs
         for (jtype, jtable, jcond) in joins {
-            let _ = write!(sql, " {} JOIN {} ON {}", jtype.to_uppercase(), jtable, jcond);
+            let _ = write!(
+                sql,
+                " {} JOIN {} ON {}",
+                jtype.to_uppercase(),
+                jtable,
+                jcond
+            );
         }
 
         // WHEREs
@@ -87,7 +95,12 @@ impl QueryCompiler {
     }
 
     /// Compiles INSERT query with pre-allocated buffer
-    pub fn compile_insert(&self, table: &str, columns: Vec<String>, dialect: &str) -> PyResult<String> {
+    pub fn compile_insert(
+        &self,
+        table: &str,
+        columns: Vec<String>,
+        dialect: &str,
+    ) -> PyResult<String> {
         let placeholders: Vec<String> = (1..=columns.len())
             .map(|i| self.get_placeholder(dialect, i))
             .collect();
@@ -96,7 +109,11 @@ impl QueryCompiler {
         let ph_str = placeholders.join(", ");
 
         let mut sql = String::with_capacity(128);
-        let _ = write!(sql, "INSERT INTO {} ({}) VALUES ({})", table, cols_str, ph_str);
+        let _ = write!(
+            sql,
+            "INSERT INTO {} ({}) VALUES ({})",
+            table, cols_str, ph_str
+        );
         if dialect.to_lowercase().contains("postgres") {
             sql.push_str(" RETURNING *");
         }

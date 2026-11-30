@@ -46,8 +46,11 @@ git clone https://github.com/LunarPy-Labs/LunarPhaseORM.git
 cd LunarPhaseORM
 python3 -m venv .venv
 source .venv/bin/activate
-pip install maturin aiosqlite pydantic
-maturin develop
+pip install maturin
+maturin develop --extras test   # builds the Rust core + installs test dependencies
+
+pytest --benchmark-disable                              # with the Rust core
+LUNARPHASE_DISABLE_RUST=1 pytest --benchmark-disable    # pure-Python fallback
 ```
 
 ---
