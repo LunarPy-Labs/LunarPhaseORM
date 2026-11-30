@@ -174,6 +174,7 @@ For full timeline details, research disclaimers, and milestone tracking, see [RO
 
 For in-depth technical documentation, API references, and advanced usage patterns, read [DOCUMENTATION.md](DOCUMENTATION.md).
 For detailed empirical benchmark reports, execution speeds, and memory metrics, read [BENCHMARK.md](BENCHMARK.md).
+For release notes and upgrade instructions (including the breaking changes in 0.2.0), read [CHANGELOG.md](CHANGELOG.md).
 
 ---
 

@@ -19,7 +19,7 @@ Verify the package installation in Python:
 ```python
 import lunarphase
 print(lunarphase.__version__)
-# Output: 0.1.3
+# Output: 0.2.0
 ```
 
 ---
