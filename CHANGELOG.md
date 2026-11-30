@@ -1,0 +1,153 @@
+# Changelog
+
+All notable changes to LunarPhaseORM are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). While the version is below 1.0, minor releases (0.x.0) may contain breaking changes.
+
+## [0.2.0] - 2026-11-30
+
+This release fixes the problems found in an audit of 0.1.4. Several documented features did not work (eager loading, auto-batching, atomic Unit of Work commits, the migration CLI), and some bugs silently lost data or produced invalid SQL. Fixing them required breaking changes; see **Upgrading from 0.1.x** below.
+
+### ⚠️ Breaking changes and upgrade guide
+
+- **An engine must be configured before running queries.** `get_engine()` used to create a throwaway in-memory SQLite database when none was configured, so data could silently disappear. It now raises `RuntimeError`.
+  *Upgrade:* call `create_engine(url)` (or `set_engine(engine)`) at startup. CLI users pass `--database-url` or set `LUNARPHASE_DATABASE_URL`.
+- **`QueryBuilder` is immutable.** Every chained call returns a new builder; the original is unchanged (previously `q.first()` permanently added `LIMIT 1` to `q`).
+  *Upgrade:* reassign when building queries step by step: `q = q.where(...)`.
+- **Invalid input raises instead of being ignored:**
+  - `Model(...)` raises `TypeError` for unknown fields.
+  - `create_engine()` raises `ValueError` for unsupported URL schemes. They were previously treated as an SQLite file path.
+  - `where()` positional arguments must be expressions such as `User.age > 18`.
+  - `with_relations()` raises `ValueError` for unknown relation names.
+- **Query input is validated to prevent SQL injection:**
+  - `select()` and `order_by()` accept column names (`"name"`, `"users.name"`, `"*"`) or field descriptors; raw expressions such as `"COUNT(*)"` are rejected.
+  - The `order_by()` direction must be `"asc"` or `"desc"`.
+  - `limit()`, `offset()` and `paginate()` require non-negative integers.
+  - `join()` only accepts standard join types.
+- **`JSONField` values are serialized automatically.** Assign Python objects (`dict`, `list`, ...). They are stored as JSON text and decoded when loaded, and rows written as JSON text by 0.1.x decode as well.
+  *Upgrade:* stop calling `json.dumps()` yourself; a pre-serialized string would now be stored as a JSON string.
+- **`DateTimeField` and `BooleanField` return Python types.** They now return `datetime` and `bool`, instead of SQLite's raw strings and `0`/`1`. On SQLite, datetimes are stored as `YYYY-MM-DD HH:MM:SS[.ffffff]`.
+- **Generated migrations can contain `DROP COLUMN`** for columns that no longer exist on the model. Review migration files before running them. On SQLite, `DROP COLUMN` requires SQLite 3.35 or newer. A `NOT NULL` field without a default is added to an existing table as nullable.
+- **`lunarphase make:migration` requires `--models`** (or `LUNARPHASE_MODELS`). It previously diffed an empty model list and never produced a migration. The CLI now exits with `2` for configuration errors and `1` for failed commands.
+- **Unit of Work semantics changed:**
+  - Inside `async with uow.begin():`, instances loaded by queries are tracked, and if modified they are saved on commit.
+  - `rollback()` reverts unsaved changes on tracked instances.
+  - Commits write rows in registration order.
+- **Custom engines** (subclasses of `DatabaseEngine`) must:
+  - accept the new `pk_name` keyword in `execute_insert(sql, params=(), pk_name="id")`;
+  - implement `_begin()` if they need `transaction()`.
+
+### Added
+
+- `engine.transaction()`: an async context manager that runs the enclosed queries atomically on one pinned connection. Nested calls join the outer transaction.
+- Engines are async context managers: `async with create_engine(url) as engine: ...`.
+- Eager loading (`with_relations()`) for `HasOne` and `BelongsTo` relations.
+- `Model.select()`, `Model.order_by()` and `Model.with_relations()` shortcuts.
+- `Model.discard_changes()` reverts unsaved attribute changes.
+- `save()` and `delete()` accept an explicit `engine=` argument.
+- Identity map integration: inside `uow.begin()`, every row maps to one shared instance.
+- CLI options `--database-url`, `--models`, `--migrations-dir` and the matching environment variables `LUNARPHASE_DATABASE_URL`, `LUNARPHASE_MODELS`, `LUNARPHASE_MIGRATIONS_DIR`.
+- `lunarphase status` lists pending migrations as well as applied ones.
+- `__abstract__ = True` marks base models that get no table.
+- Field hooks `get_default()`, `to_db()`, `from_db()` and `db_type()` for custom field types.
+- `LUNARPHASE_DISABLE_RUST=1` forces the pure-Python implementations, which is useful for debugging and for parity tests.
+- A `test` extra: `maturin develop --extras test` installs the test dependencies.
+
+### Fixed
+
+- Scripts and test runs no longer hang on exit when an SQLite engine was never disconnected. aiosqlite ≥ 0.22 runs connections on non-daemon threads.
+- `save()` inserts rows whose primary key is set explicitly (`Tag.create(code="py")`, `User.create(id=5)`); they were silently skipped. After `delete()`, `save()` inserts the row again.
+- Relations loaded with `with_relations()` are served from memory instead of being queried again.
+- Concurrent relation accesses (e.g. `asyncio.gather(*(a.posts for a in authors))`) are batched into a single `IN (...)` query.
+- `JSONField` values can be saved; dicts previously raised `ProgrammingError`.
+- Dirty tracking detects in-place mutation (`user.meta["k"] = 2`) and type changes (`26` → `"26"`), with identical results from the Rust and Python implementations.
+- Unit of Work commits are atomic. After a failed commit, in-memory objects are restored (generated ids reset to `None`) and the commit can be retried.
+- Queries:
+  - `where(field=None)` and `Field == None` compile to `IS NULL`. They previously compiled to `= NULL`, which is always false, or to `IS ?`, which is invalid on Postgres.
+  - An empty `IN` list produces valid SQL.
+  - `OFFSET` without `LIMIT` works on SQLite and MySQL.
+- Migrations:
+  - Column order in generated `CREATE TABLE` statements is deterministic.
+  - Non-integer primary keys keep their type.
+  - `DEFAULT` values are emitted.
+  - Postgres gets `TIMESTAMP` and `DOUBLE PRECISION` column types.
+  - Each migration runs in a transaction.
+  - Connection errors during schema introspection are reported instead of being treated as "table does not exist".
+- Model subclasses inherit a custom primary key instead of getting an extra `id` column, and parent field descriptors keep pointing at the parent table.
+- Callable defaults are called per instance, and mutable defaults (`[]`, `{}`) are no longer shared between instances.
+- Postgres inserts return the model's real primary key (it was hard-coded to `id`).
+- Database URLs are parsed with `urllib`: `mysql+aiomysql://`, `postgresql+asyncpg://` and percent-encoded credentials work. MySQL URLs that the old pattern could not parse no longer silently fall back to `root@localhost`.
+- A literal `%` in SQL no longer breaks MySQL queries.
+- `DeferredAutoBatcher` no longer caches results forever and works across event loops.
+
+### Changed
+
+- The Rust `StateTracker` stores snapshots as Python objects and compares with `==`. In the bundled benchmark it is about 3.3× faster than the Python implementation.
+- WHERE clauses use table-qualified column names (`users.age > ?`).
+- SQLite connections use autocommit with explicit `BEGIN`/`COMMIT` for transactions.
+
+### CI
+
+- Fixed the test workflow. It had never passed, because `maturin develop` requires a virtualenv and the async test dependencies were missing.
+- The suite runs with both the Rust extension and the pure-Python fallback, on Ubuntu and macOS, Python 3.9–3.14.
+- New `rust-lint` job (`cargo fmt --check`, `cargo clippy -D warnings`).
+
+## [0.1.4] - 2026-10-13
+
+### Changed
+
+- Pinned `pyo3` back to 0.22.6 (reverting the 0.29.0 upgrade from 0.1.3).
+
+### Documentation
+
+- Added benchmark metrics to the relations and batching documentation.
+
+## [0.1.3] - 2026-08-19
+
+### Added
+
+- MkDocs documentation site with multilingual search, with expanded guides (getting started, models and fields, query builder, migrations).
+
+### Fixed
+
+- CLI migration commands close the engine connection when they finish.
+
+### Changed
+
+- Upgraded `pyo3` to 0.29.0.
+- The PyPI publish workflow is no longer triggered by tags and skips already-published files.
+
+## [0.1.2] - 2026-08-17
+
+### Fixed
+
+- Wheel packaging of subpackages.
+- Generic typing compatibility with Python 3.9–3.14.
+
+## [0.1.1] - 2026-08-17
+
+### Changed
+
+- `QueryBuilder` supports generic types; forward references use postponed annotations.
+- PyPI publish workflow updates.
+
+## [0.1.0] - 2026-08-15
+
+### Added
+
+- Initial release:
+  - Async ORM core with model field descriptors and a fluent query builder.
+  - SQLite, MySQL and PostgreSQL engines.
+  - Relationship descriptors with deferred batching.
+  - Unit of Work.
+  - CLI migrations.
+- Rust core (`_lunarphase_rs`): `StateTracker`, `QueryCompiler`, `BatchAggregator`, `SchemaDiffEngine`.
+- Benchmarking suite.
+- GitHub Actions workflows for CI and PyPI publishing.
+
+[0.2.0]: https://github.com/LunarPy-Labs/LunarPhaseORM/compare/v0.1.4...v0.2.0
+[0.1.4]: https://github.com/LunarPy-Labs/LunarPhaseORM/compare/v0.1.3...v0.1.4
+[0.1.3]: https://github.com/LunarPy-Labs/LunarPhaseORM/compare/v0.1.2...v0.1.3
+[0.1.2]: https://github.com/LunarPy-Labs/LunarPhaseORM/compare/v0.1.1...v0.1.2
+[0.1.1]: https://github.com/LunarPy-Labs/LunarPhaseORM/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/LunarPy-Labs/LunarPhaseORM/releases/tag/v0.1.0
