@@ -175,3 +175,20 @@ Every `lunarphase migrate` run records the migrations it applies as one **batch*
 - **SQLite** cannot add, change or remove the constraint of an existing column without rebuilding the table. The generator then emits a `MigrationWarning` and leaves the change out. To apply such a change, rebuild the table yourself with [SQLite's procedure](https://www.sqlite.org/lang_altertable.html#otheralter), outside `lunarphase migrate`. The rebuild needs foreign keys turned off, which is impossible inside a migration because each one runs in a transaction. With foreign keys on, dropping the old table fires the `ON DELETE` actions of other tables, so for example `CASCADE` would delete their rows.
 - Constraint names are `fk_<table>_<column>`, shortened with a hash past 60 characters.
 
+---
+
+## 4. Indexes in Migrations
+
+`make:migration` creates the [indexes](models-and-fields.md#indexes-and-unique-columns) a model declares (`unique=True`, `index=True`, `__indexes__`) and keeps them in sync:
+
+| Model change | Migration |
+|---|---|
+| new index (also on an existing table) | `CREATE [UNIQUE] INDEX` after the columns and foreign keys |
+| index removed | `DROP INDEX` before columns are dropped (SQLite cannot drop an indexed column) |
+| `index=True` → `unique=True`, or other columns | drop and create again |
+
+- Existing indexes are read back from the database (`PRAGMA index_list`, `pg_index`, `information_schema.STATISTICS`), so running `make:migration` again finds nothing to do.
+- Only indexes named `ix_...` / `uq_...` or named in the model are managed. Others are never dropped.
+- The downgrade restores dropped indexes and drops created ones.
+- Creating a `UNIQUE` index fails when the table already holds duplicates. Clean them up first.
+

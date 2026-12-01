@@ -21,6 +21,7 @@ from lunarphase import (
     DateTimeField,
     JSONField,
     ForeignKeyField,
+    Index,
     
     # Relationships
     HasMany,
@@ -82,8 +83,8 @@ class User(Model):
     __tablename__ = "users"  # Optional; defaults to "users"
 
     id = PrimaryKeyField()
-    username = StringField(nullable=False)
-    email = StringField(nullable=False)
+    username = StringField(nullable=False, unique=True)   # UNIQUE index
+    email = StringField(nullable=False, index=True)       # plain index
     age = IntegerField(default=18)
     balance = FloatField(default=0.0)
     is_active = BooleanField(default=True)

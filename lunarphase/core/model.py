@@ -9,7 +9,7 @@ from itertools import repeat
 from typing import Any, Awaitable, Callable, Dict, Iterable, List, Optional, Tuple, Type, TypeVar, Union, cast
 
 from lunarphase._rust import rust_attr
-from lunarphase.core.fields import FieldDescriptor, PrimaryKeyField
+from lunarphase.core.fields import FieldDescriptor, Index, JSONField, PrimaryKeyField
 from lunarphase.core.relations import _SiblingGroup, attach_siblings
 from lunarphase.core.uow import current_unit_of_work
 from lunarphase.db.engine import DatabaseEngine, get_engine
@@ -147,6 +147,35 @@ def _delete_sql(table: str, pk_name: str) -> str:
     return f"DELETE FROM {table} WHERE {pk_name} = ?"
 
 
+def _collect_indexes(model_name: str, fields: Dict[str, FieldDescriptor], declared: Any) -> Tuple[Index, ...]:
+    """Indexes from ``unique=`` / ``index=`` fields and ``__indexes__``, validated."""
+    indexes: List[Index] = []
+    for field_name, field in fields.items():
+        if field.primary_key:
+            continue
+        if field.unique:
+            indexes.append(Index(field_name, unique=True))
+        elif field.index:
+            indexes.append(Index(field_name))
+    if isinstance(declared, (Index, str)) or not isinstance(declared, (list, tuple)):
+        raise TypeError(f"{model_name}.__indexes__ must be a list of Index(...) or column tuples")
+    for item in declared:
+        if isinstance(item, Index):
+            indexes.append(item)
+        elif isinstance(item, (list, tuple)):
+            indexes.append(Index(*item))
+        else:
+            raise TypeError(f"{model_name}.__indexes__: expected Index(...) or a tuple of columns, got {item!r}")
+    for index in indexes:
+        for column in index.columns:
+            indexed = fields.get(column)
+            if indexed is None:
+                raise TypeError(f"{model_name}: index {index!r} names no field {column!r}")
+            if isinstance(indexed, JSONField):
+                raise TypeError(f"{model_name}: JSON column {column!r} cannot be indexed on every database")
+    return tuple(dict.fromkeys(indexes))  # without duplicates, in declaration order
+
+
 class ModelBase(type):
     #: Concrete (non-abstract) models in definition order; used by the CLI to
     #: discover models for ``make:migration``.
@@ -206,6 +235,10 @@ class ModelBase(type):
             if type(f).from_db is not FieldDescriptor.from_db
         }
 
+        declared = attrs["__indexes__"] if "__indexes__" in attrs else next(
+            (getattr(base, "__indexes__") for base in bases if hasattr(base, "__indexes__")), ())
+        attrs["_indexes"] = _collect_indexes(name, fields, declared)
+
         if "__tablename__" not in attrs and not is_root:
             attrs["__tablename__"] = f"{name.lower()}s"
 
@@ -236,6 +269,7 @@ class Model(metaclass=ModelBase):
     _primary_key_name: str
     _pk_index: int
     _from_db_converters: Dict[str, Callable[[Any], Any]]
+    _indexes: Tuple[Index, ...]  # from unique= / index= fields and __indexes__
     _hydrate_row: Callable[..., Any]  # generated per class by ModelBase
     _row_hydrators: Dict[Tuple[str, ...], Callable[..., Any]]
     __tablename__: str

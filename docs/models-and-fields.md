@@ -40,6 +40,7 @@ from lunarphase import (
     DateTimeField,
     JSONField,
     ForeignKeyField,
+    Index,
 )
 ```
 
@@ -90,6 +91,31 @@ class Profile(Model):
 - A plain `IntegerField` still works with relations (`foreign_key="author_id"`), without a constraint.
 
 See [Migrations](migrations-cli.md#3-foreign-keys-in-migrations) for how the constraints are created and changed.
+
+### Indexes and Unique Columns
+
+Every field except `PrimaryKeyField` and `JSONField` accepts `unique=True` (a `UNIQUE` index) and `index=True` (a plain index). Indexes over several columns go in `__indexes__`:
+
+```python
+class Person(Model):
+    __tablename__ = "people"
+    email = StringField(unique=True)            # uq_people_email
+    tenant_id = IntegerField(index=True)        # ix_people_tenant_id
+    last_name = StringField()
+    first_name = StringField()
+
+    __indexes__ = [
+        Index("last_name", "first_name"),                       # ix_people_last_name_first_name
+        Index("tenant_id", "email", unique=True),               # unique per tenant
+        Index("tenant_id", "last_name", name="people_by_name"),  # your own name
+    ]
+```
+
+- Migrations create them with `CREATE [UNIQUE] INDEX`, and add, drop or recreate them when the model changes. This works on existing tables too, SQLite included.
+- Default names are `ix_<table>_<columns>` and `uq_<table>_<columns>`, shortened with a hash past 60 characters. Migrations only manage indexes with these prefixes or a name declared in the model, so indexes you create yourself are left alone.
+- Inserting a duplicate into a unique index fails with the driver's integrity error. `NULL` values never collide, so several rows may have `email = NULL`.
+- `ForeignKeyField(..., unique=True)` makes a one-to-one relation.
+- JSON columns cannot be indexed the same way on every database (MySQL refuses), so they are rejected when the model is defined.
 
 ---
 

@@ -1,5 +1,6 @@
 import copy
 import json
+import re
 from datetime import date, datetime
 from typing import Any, Optional
 
@@ -31,12 +32,16 @@ class FieldDescriptor(Comparable):
         nullable: bool = True,
         default: Any = None,
         data_type: str = "TEXT",
+        unique: bool = False,
+        index: bool = False,
     ):
         self.name = name
         self.primary_key = primary_key
         self.nullable = nullable
         self.default = default
         self.data_type = data_type
+        self.unique = bool(unique)  # a UNIQUE index, created by migrations
+        self.index = bool(index)  # a plain index, created by migrations
         self.auto_increment = False
         self.owner_class: Optional[type] = None
 
@@ -94,22 +99,52 @@ class PrimaryKeyField(FieldDescriptor):
 class IntegerField(FieldDescriptor):
     _snapshot_by_ref = True
 
-    def __init__(self, name: Optional[str] = None, primary_key: bool = False, nullable: bool = True, default: Any = None):
-        super().__init__(name=name, primary_key=primary_key, nullable=nullable, default=default, data_type="INTEGER")
+    def __init__(
+        self,
+        name: Optional[str] = None,
+        primary_key: bool = False,
+        nullable: bool = True,
+        default: Any = None,
+        *,
+        unique: bool = False,
+        index: bool = False,
+    ):
+        super().__init__(name=name, primary_key=primary_key, nullable=nullable, default=default,
+                         data_type="INTEGER", unique=unique, index=index)
 
 
 class StringField(FieldDescriptor):
     _snapshot_by_ref = True
 
-    def __init__(self, name: Optional[str] = None, primary_key: bool = False, nullable: bool = True, default: Any = None):
-        super().__init__(name=name, primary_key=primary_key, nullable=nullable, default=default, data_type="VARCHAR(255)")
+    def __init__(
+        self,
+        name: Optional[str] = None,
+        primary_key: bool = False,
+        nullable: bool = True,
+        default: Any = None,
+        *,
+        unique: bool = False,
+        index: bool = False,
+    ):
+        super().__init__(name=name, primary_key=primary_key, nullable=nullable, default=default,
+                         data_type="VARCHAR(255)", unique=unique, index=index)
 
 
 class FloatField(FieldDescriptor):
     _snapshot_by_ref = True
 
-    def __init__(self, name: Optional[str] = None, primary_key: bool = False, nullable: bool = True, default: Any = None):
-        super().__init__(name=name, primary_key=primary_key, nullable=nullable, default=default, data_type="REAL")
+    def __init__(
+        self,
+        name: Optional[str] = None,
+        primary_key: bool = False,
+        nullable: bool = True,
+        default: Any = None,
+        *,
+        unique: bool = False,
+        index: bool = False,
+    ):
+        super().__init__(name=name, primary_key=primary_key, nullable=nullable, default=default,
+                         data_type="REAL", unique=unique, index=index)
 
     def db_type(self, dialect: str = "sqlite") -> str:
         # Postgres REAL is a 4-byte float; DOUBLE PRECISION matches Python floats.
@@ -119,8 +154,18 @@ class FloatField(FieldDescriptor):
 class BooleanField(FieldDescriptor):
     _snapshot_by_ref = True
 
-    def __init__(self, name: Optional[str] = None, primary_key: bool = False, nullable: bool = True, default: Any = None):
-        super().__init__(name=name, primary_key=primary_key, nullable=nullable, default=default, data_type="BOOLEAN")
+    def __init__(
+        self,
+        name: Optional[str] = None,
+        primary_key: bool = False,
+        nullable: bool = True,
+        default: Any = None,
+        *,
+        unique: bool = False,
+        index: bool = False,
+    ):
+        super().__init__(name=name, primary_key=primary_key, nullable=nullable, default=default,
+                         data_type="BOOLEAN", unique=unique, index=index)
 
     def from_db(self, value: Any) -> Any:
         # SQLite and MySQL return 0/1 integers for BOOLEAN columns.
@@ -132,8 +177,18 @@ class BooleanField(FieldDescriptor):
 class DateTimeField(FieldDescriptor):
     _snapshot_by_ref = True
 
-    def __init__(self, name: Optional[str] = None, primary_key: bool = False, nullable: bool = True, default: Any = None):
-        super().__init__(name=name, primary_key=primary_key, nullable=nullable, default=default, data_type="DATETIME")
+    def __init__(
+        self,
+        name: Optional[str] = None,
+        primary_key: bool = False,
+        nullable: bool = True,
+        default: Any = None,
+        *,
+        unique: bool = False,
+        index: bool = False,
+    ):
+        super().__init__(name=name, primary_key=primary_key, nullable=nullable, default=default,
+                         data_type="DATETIME", unique=unique, index=index)
 
     def to_db(self, value: Any, dialect: str = "sqlite") -> Any:
         # SQLite has no datetime type; store ISO-8601 text in the same layout as
@@ -224,13 +279,16 @@ class ForeignKeyField(FieldDescriptor):
         nullable: bool = True,
         default: Any = None,
         name: Optional[str] = None,
+        unique: bool = False,
+        index: bool = False,
     ):
         action = " ".join(on_delete.upper().replace("_", " ").split()) if isinstance(on_delete, str) else None
         if action not in ON_DELETE_ACTIONS:
             raise ValueError(f"on_delete must be one of {', '.join(ON_DELETE_ACTIONS)}, got {on_delete!r}")
         if action == "SET NULL" and not nullable:
             raise ValueError("on_delete='SET NULL' needs nullable=True")
-        super().__init__(name=name, primary_key=False, nullable=nullable, default=default, data_type="INTEGER")
+        super().__init__(name=name, primary_key=False, nullable=nullable, default=default, data_type="INTEGER",
+                         unique=unique, index=index)
         self._target = target
         self.on_delete = action
 
@@ -261,3 +319,45 @@ class ForeignKeyField(FieldDescriptor):
         # Same type as the referenced key (INTEGER for PrimaryKeyField, whose
         # SERIAL / AUTO_INCREMENT forms are integers too).
         return self.target_field.db_type(dialect)
+
+
+_INDEX_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+class Index:
+    """An index for a model's ``__indexes__``, over one or more columns::
+
+        class Person(Model):
+            last_name = StringField()
+            first_name = StringField()
+            email = StringField(unique=True)          # single column: unique= / index= on the field
+            __indexes__ = [
+                Index("last_name", "first_name"),
+                Index("tenant_id", "email", unique=True),
+            ]
+
+    Migrations create it as ``CREATE [UNIQUE] INDEX``; the default name is
+    ``ix_<table>_<columns>`` (``uq_`` when unique).
+    """
+
+    def __init__(self, *columns: str, unique: bool = False, name: Optional[str] = None):
+        if not columns:
+            raise ValueError("Index() needs at least one column")
+        for value in (*columns, *([name] if name is not None else [])):
+            if not isinstance(value, str) or not _INDEX_NAME_RE.match(value):
+                raise ValueError(f"Invalid index column or name: {value!r}")
+        if len(set(columns)) != len(columns):
+            raise ValueError(f"Index() lists a column twice: {columns!r}")
+        self.columns = tuple(columns)
+        self.unique = bool(unique)
+        self.name = name
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, Index) and (self.columns, self.unique, self.name) == (other.columns, other.unique, other.name)
+
+    def __hash__(self) -> int:
+        return hash((self.columns, self.unique, self.name))
+
+    def __repr__(self) -> str:
+        extra = (", unique=True" if self.unique else "") + (f", name={self.name!r}" if self.name else "")
+        return f"Index({', '.join(map(repr, self.columns))}{extra})"

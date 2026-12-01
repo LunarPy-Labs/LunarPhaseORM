@@ -7,7 +7,14 @@ from lunarphase._rust import rust_attr
 from lunarphase.core.fields import ForeignKeyField
 from lunarphase.core.model import Model
 from lunarphase.db.engine import get_engine
-from lunarphase.migrations.schema import ForeignKeySpec, SchemaExtractor, model_foreign_keys
+from lunarphase.migrations.schema import (
+    MANAGED_INDEX_PREFIXES,
+    ForeignKeySpec,
+    IndexSpec,
+    SchemaExtractor,
+    model_foreign_keys,
+    model_indexes,
+)
 
 RustSchemaDiffEngine = rust_attr("SchemaDiffEngine")
 HAS_RUST_DIFF = RustSchemaDiffEngine is not None
@@ -85,6 +92,16 @@ def _drop_constraint(table: str, fk: ForeignKeySpec, dialect: str) -> str:
     return f"ALTER TABLE {table} DROP CONSTRAINT {fk.name};"
 
 
+def _create_index(table: str, index: IndexSpec) -> str:
+    return f"CREATE {'UNIQUE ' if index.unique else ''}INDEX {index.name} ON {table} ({', '.join(index.columns)});"
+
+
+def _drop_index(table: str, index: IndexSpec, dialect: str) -> str:
+    if dialect == "mysql":
+        return f"DROP INDEX {index.name} ON {table};"
+    return f"DROP INDEX {index.name};"
+
+
 def _sqlite_foreign_key_warnings(
     table: str, model_fks: Dict[str, ForeignKeySpec], db_fks: Dict[str, ForeignKeySpec],
     model_columns: Dict[str, Any], db_columns: Dict[str, str],
@@ -115,19 +132,24 @@ class MigrationDiff:
     async def generate_diff(models: List[Type[Model]]) -> Tuple[List[str], List[str]]:
         """``(upgrade, downgrade)`` SQL bringing the database to ``models``.
 
-        Order: foreign keys that go away are dropped first, then tables and
-        columns change, then new foreign keys are added (on PostgreSQL and
-        MySQL; SQLite declares them in the column definitions). The downgrade
-        undoes this in reverse.
+        Order: foreign keys and indexes that go away are dropped first (SQLite
+        cannot drop an indexed column, MySQL an index a foreign key needs),
+        then tables and columns change, then new foreign keys are added (on
+        PostgreSQL and MySQL; SQLite declares them in the column definitions),
+        then new indexes. The downgrade undoes this in reverse.
         """
         engine = get_engine()
         dialect = engine.dialect
         fk_drops_up: List[str] = []
+        index_drops_up: List[str] = []
         tables_up: List[str] = []
         fk_adds_up: List[str] = []
         fk_drops_down: List[str] = []  # undo fk_adds_up
         tables_down: List[str] = []
         fk_restores_down: List[str] = []  # undo fk_drops_up
+        index_creates_up: List[str] = []
+        index_drops_down: List[str] = []  # undo index_creates_up
+        index_restores_down: List[str] = []  # undo index_drops_up
 
         for model_cls in parents_first(list(models)):
             model_schema = SchemaExtractor.extract_from_model(model_cls, dialect)
@@ -144,6 +166,23 @@ class MigrationDiff:
             tables_up.extend(up)
             # Undo later models first (e.g. drop child tables before parents).
             tables_down[:0] = down
+
+            wanted = model_indexes(model_cls)
+            present = await SchemaExtractor.extract_indexes(table_name) if db_columns else {}
+            for name, index in wanted.items():
+                current = present.get(name)
+                if current == index:
+                    continue
+                if current is not None:
+                    index_drops_up.append(_drop_index(table_name, current, dialect))
+                    index_restores_down.append(_create_index(table_name, current))
+                index_creates_up.append(_create_index(table_name, index))
+                if db_columns:  # a new table's DROP TABLE removes its indexes
+                    index_drops_down.insert(0, _drop_index(table_name, index, dialect))
+            for name, current in present.items():
+                if name not in wanted and name.startswith(MANAGED_INDEX_PREFIXES):
+                    index_drops_up.append(_drop_index(table_name, current, dialect))
+                    index_restores_down.append(_create_index(table_name, current))
 
             model_fks = model_foreign_keys(model_cls)
             db_fks = await SchemaExtractor.extract_foreign_keys(table_name) if db_columns else {}
@@ -164,4 +203,6 @@ class MigrationDiff:
                     fk_drops_up.append(_drop_constraint(table_name, existing, dialect))
                     fk_restores_down.append(_add_constraint(table_name, existing))
 
-        return fk_drops_up + tables_up + fk_adds_up, fk_drops_down + tables_down + fk_restores_down
+        upgrade = fk_drops_up + index_drops_up + tables_up + fk_adds_up + index_creates_up
+        downgrade = index_drops_down + fk_drops_down + tables_down + fk_restores_down + index_restores_down
+        return upgrade, downgrade

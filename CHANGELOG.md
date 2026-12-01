@@ -115,6 +115,10 @@ Measured with `benchmarks/orm_benchmark.py`; see [BENCHMARK.md](BENCHMARK.md) fo
   - A failed commit is answered by the app's error handling, so a handler registered for the exception can choose the status. Sanic would otherwise only log errors from response middleware and send the original response.
   - The engine is connected and disconnected with the server, in every worker.
 - `get_or_404(Model, pk)` for FastAPI, Litestar and Sanic.
+- **Indexes and unique columns:** `unique=True` / `index=True` on fields and `__indexes__ = [Index("a", "b", unique=True), ...]` for composite indexes. Migrations create, drop and recreate them, also on existing tables and on SQLite.
+  - Existing indexes are read back from the database, so a repeated `make:migration` finds nothing.
+  - Only `ix_` / `uq_` indexes and names declared in models are managed; indexes created by hand are left alone.
+  - Unknown columns and JSON columns in an index are rejected when the model class is defined.
 - **Type hints:** the package ships a `py.typed` marker, so mypy and pyright use its annotations.
   - The public API is annotated: `await Model.where(...).all()` is `List[Model]`, `first()` is `Optional[Model]`, and `async with UnitOfWork().begin() as uow` gives a `UnitOfWork`.
   - `DatabaseEngine` is exported from `lunarphase` for annotations.
