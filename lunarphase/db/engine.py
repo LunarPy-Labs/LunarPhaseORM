@@ -11,17 +11,17 @@ from urllib.parse import unquote, urlsplit
 try:
     import aiosqlite
 except ImportError:
-    aiosqlite = None
+    aiosqlite = None  # type: ignore[assignment]
 
 try:
     import aiomysql
 except ImportError:
-    aiomysql = None
+    aiomysql = None  # type: ignore[assignment]
 
 try:
     import asyncpg
 except ImportError:
-    asyncpg = None
+    asyncpg = None  # type: ignore[assignment]
 
 
 def _dialect_from_url(url: str) -> str:
@@ -411,7 +411,7 @@ class MySQLEngine(DatabaseEngine):
         self.user = unquote(parts.username) if parts.username else "root"
         self.password = unquote(parts.password) if parts.password else ""
         self.db = unquote(parts.path.lstrip("/"))
-        self._pool = None
+        self._pool: Any = None  # created by connect()
 
     async def connect(self):
         if not self._pool:
@@ -500,7 +500,7 @@ class PostgresEngine(DatabaseEngine):
         super().__init__(url, echo=echo)
         # asyncpg only understands postgres:// and postgresql:// schemes.
         self.dsn = re.sub(r"^postgres(?:ql)?\+\w+://", "postgresql://", url, flags=re.IGNORECASE)
-        self._pool = None
+        self._pool: Any = None  # created by connect()
 
     async def connect(self):
         if not self._pool:

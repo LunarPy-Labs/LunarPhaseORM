@@ -85,7 +85,7 @@ class RelationDescriptor:
         self._target_model_raw = target_model_getter
         self.foreign_key = foreign_key
         self.name = ""
-        self.owner_class = None
+        self.owner_class: Optional[Type[Any]] = None
         self._batchers: Dict[str, DeferredAutoBatcher] = {}
         self._fk_by_owner: Dict[Any, str] = {}  # foreign key column, resolved on first use
 
@@ -168,6 +168,10 @@ class RelationDescriptor:
         return grouped
 
     # Subclass hooks
+    async def eager_load(self, instances: List[Any]) -> None:
+        """Load this relation for ``instances`` with one query and cache it on each."""
+        raise NotImplementedError
+
     def _empty(self) -> Any:
         return None
 
@@ -241,8 +245,10 @@ class HasOne(RelationDescriptor):
 
 class BelongsTo(RelationDescriptor):
     def _fk(self, owner: Optional[Type[Any]] = None) -> str:
-        owner = owner or self.owner_class
-        return self._resolve_fk(owner, owner, self.target_model)
+        model = owner if owner is not None else self.owner_class
+        if model is None:
+            raise TypeError(f"BelongsTo {self.name!r} is not attached to a model class")
+        return self._resolve_fk(model, model, self.target_model)
 
     async def _fetch(self, lookup_column: str, keys: List[Any]) -> Dict[Any, Any]:
         grouped = await self._fetch_grouped(lookup_column, keys)

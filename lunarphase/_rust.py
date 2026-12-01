@@ -11,7 +11,7 @@ _rs: Optional[Any] = None
 
 if os.environ.get("LUNARPHASE_DISABLE_RUST", "").strip().lower() not in ("1", "true", "yes"):
     try:
-        from lunarphase import _lunarphase_rs as _rs  # type: ignore[no-redef]
+        from lunarphase import _lunarphase_rs as _rs  # type: ignore[attr-defined, no-redef]
     except ImportError:
         _rs = None
 

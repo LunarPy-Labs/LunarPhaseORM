@@ -73,7 +73,7 @@ def python_type(field: FieldDescriptor) -> Any:
     return Any
 
 
-def _field_names(model: type, value: Optional[Union[str, Iterable[str]]], what: str) -> Optional[FrozenSet[str]]:
+def _field_names(model: Any, value: Optional[Union[str, Iterable[str]]], what: str) -> Optional[FrozenSet[str]]:
     if value is None:
         return None
     names = frozenset([value] if isinstance(value, str) else value)
@@ -121,7 +121,7 @@ def _included(field: FieldDescriptor, mode: str) -> bool:
 
 
 def model_schema(
-    model: type,
+    model: Any,
     mode: str = "read",
     *,
     name: Optional[str] = None,
@@ -150,7 +150,7 @@ def model_schema(
         and field_name not in exclude_names
         and _included(field, mode)
     }
-    schema = pydantic.create_model(
+    schema = pydantic.create_model(  # type: ignore[call-overload]  # field definitions built dynamically
         name or f"{model.__name__}{_NAME_SUFFIX[mode]}",
         __config__=pydantic.ConfigDict(from_attributes=True),
         __module__=model.__module__,

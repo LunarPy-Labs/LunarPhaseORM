@@ -6,7 +6,7 @@ import sqlite3
 import weakref
 from functools import lru_cache
 from itertools import repeat
-from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple, Type, TypeVar, Union, cast
+from typing import Any, Awaitable, Callable, Dict, Iterable, List, Optional, Tuple, Type, TypeVar, Union, cast
 
 from lunarphase._rust import rust_attr
 from lunarphase.core.fields import FieldDescriptor, PrimaryKeyField
@@ -88,7 +88,7 @@ def _build_hydrator(cls: type, fields: Dict[str, FieldDescriptor]) -> Callable[[
     return namespace["hydrate"]
 
 
-def _build_row_hydrator(cls: type, columns: Tuple[str, ...]) -> Callable[..., Any]:
+def _build_row_hydrator(cls: Any, columns: Tuple[str, ...]) -> Callable[..., Any]:
     """Generate ``hydrate(row, group, add_ref)`` for index-accessible rows whose
     columns are ``columns``: no dict per row, and the optional sibling group is
     attached in the same pass."""
@@ -209,7 +209,7 @@ class ModelBase(type):
         if "__tablename__" not in attrs and not is_root:
             attrs["__tablename__"] = f"{name.lower()}s"
 
-        new_cls = super().__new__(mcs, name, bases, attrs)
+        new_cls: Any = super().__new__(mcs, name, bases, attrs)
 
         # Bind owner class to descriptors
         for field in fields.values():
@@ -236,6 +236,8 @@ class Model(metaclass=ModelBase):
     _primary_key_name: str
     _pk_index: int
     _from_db_converters: Dict[str, Callable[[Any], Any]]
+    _hydrate_row: Callable[..., Any]  # generated per class by ModelBase
+    _row_hydrators: Dict[Tuple[str, ...], Callable[..., Any]]
     __tablename__: str
     #: True once the row exists in the database (loaded, inserted or saved).
     _persisted: bool = False
@@ -369,11 +371,11 @@ class Model(metaclass=ModelBase):
         return QueryBuilder(cls).with_relations(*relations)
 
     @classmethod
-    def all(cls: Type[M]):
+    def all(cls: Type[M]) -> Awaitable[List[M]]:
         return QueryBuilder(cls).all()
 
     @classmethod
-    def first(cls: Type[M]):
+    def first(cls: Type[M]) -> Awaitable[Optional[M]]:
         return QueryBuilder(cls).first()
 
     @classmethod

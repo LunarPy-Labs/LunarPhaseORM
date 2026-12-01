@@ -20,7 +20,7 @@
 See ``lunarphase.integrations.asgi`` for when changes are committed.
 """
 from contextlib import asynccontextmanager
-from typing import Any, AsyncIterator, Callable, Optional, Type, TypeVar
+from typing import Any, AsyncIterator, Callable, Optional, Type, TypeVar, cast
 
 try:
     from litestar.config.app import AppConfig
@@ -86,7 +86,7 @@ class LunarPhasePlugin(InitPluginProtocol):
 
     def on_app_init(self, app_config: AppConfig) -> AppConfig:
         app_config.middleware.insert(
-            0, DefineMiddleware(UnitOfWorkMiddleware, engine=self.engine, commit_on=self.commit_on)
+            0, DefineMiddleware(cast(Any, UnitOfWorkMiddleware), engine=self.engine, commit_on=self.commit_on)
         )
         if self.dependency_key is not None:
             if self.dependency_key in app_config.dependencies:

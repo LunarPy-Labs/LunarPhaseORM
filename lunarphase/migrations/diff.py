@@ -135,7 +135,7 @@ class MigrationDiff:
             db_schema = await SchemaExtractor.extract_from_db(table_name)
             db_columns = db_schema["columns"]
 
-            if HAS_RUST_DIFF:
+            if HAS_RUST_DIFF and RustSchemaDiffEngine is not None:
                 up, down = RustSchemaDiffEngine().diff_table(
                     table_name, model_schema["fields"], db_columns, dialect
                 )

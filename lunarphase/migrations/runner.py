@@ -108,6 +108,8 @@ class MigrationRunner:
     def _load(self, fname: str) -> Any:
         fpath = os.path.join(self.migrations_dir, fname)
         spec = importlib.util.spec_from_file_location(fname[:-3], fpath)
+        if spec is None or spec.loader is None:
+            raise ImportError(f"Cannot load migration {fpath}")
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
         return mod

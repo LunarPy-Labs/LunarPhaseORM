@@ -130,7 +130,7 @@ class UnitOfWork:
         identities = self.identity_map._map
         tracked = self._loaded._items
         pk_name = model_cls._primary_key_name
-        instances = []
+        instances: List[Any] = []
         append = instances.append
         for row in rows:
             pk = row[pk_pos] if pk_pos is not None else None
@@ -204,7 +204,7 @@ class UnitOfWork:
         self.deleted_objects.clear()
         self._loaded.clear()
 
-    def begin(self):
+    def begin(self) -> "SessionTransactionContext":
         return SessionTransactionContext(self)
 
 
@@ -213,12 +213,12 @@ class SessionTransactionContext:
         self.uow = uow
         self._token: Optional[contextvars.Token] = None
 
-    async def __aenter__(self):
+    async def __aenter__(self) -> UnitOfWork:
         self.uow._in_transaction = True
         self._token = _current_uow.set(self.uow)
         return self.uow
 
-    async def __aexit__(self, exc_type, exc_val, exc_tb):
+    async def __aexit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> bool:
         try:
             if exc_type is not None:
                 await self.uow.rollback()

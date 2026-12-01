@@ -73,6 +73,21 @@ engine = create_engine("sqlite:///app.db", echo=True)   # or later: engine.echo 
 
 ---
 
+### Type Hints
+
+LunarPhaseORM ships type hints (a `py.typed` marker), so editors and type checkers (mypy, pyright) understand queries:
+
+```python
+users = await User.where(User.age > 18).all()      # List[User]
+first = await User.query().first()                  # Optional[User]
+rows = await User.query().values("name")            # List[Dict[str, Any]]
+engine: DatabaseEngine = create_engine("sqlite:///app.db")
+```
+
+Field values read from an instance (`user.age`) are typed `Any`.
+
+---
+
 ## 3. Defining Your First Model
 
 Models derive from `lunarphase.Model`. Declare database table attributes using field descriptors (`PrimaryKeyField`, `StringField`, `IntegerField`, etc.):

@@ -115,6 +115,10 @@ Measured with `benchmarks/orm_benchmark.py`; see [BENCHMARK.md](BENCHMARK.md) fo
   - A failed commit is answered by the app's error handling, so a handler registered for the exception can choose the status. Sanic would otherwise only log errors from response middleware and send the original response.
   - The engine is connected and disconnected with the server, in every worker.
 - `get_or_404(Model, pk)` for FastAPI, Litestar and Sanic.
+- **Type hints:** the package ships a `py.typed` marker, so mypy and pyright use its annotations.
+  - The public API is annotated: `await Model.where(...).all()` is `List[Model]`, `first()` is `Optional[Model]`, and `async with UnitOfWork().begin() as uow` gives a `UnitOfWork`.
+  - `DatabaseEngine` is exported from `lunarphase` for annotations.
+  - A new CI job runs mypy over the package and over `tests/typecheck/usage.py`, which pins the types user code sees.
 - **SQL logging:** `create_engine(url, echo=True)` (or `engine.echo = True`) logs every statement with its parameters, plus `BEGIN` / `COMMIT` / `ROLLBACK`. It logs the SQL the driver receives, after placeholder conversion.
   - Statements go to the `lunarphase.sql` logger: `INFO` with `echo`, `DEBUG` otherwise.
   - Output goes to stdout when logging is not configured.

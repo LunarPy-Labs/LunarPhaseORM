@@ -88,6 +88,29 @@ jobs:
       - name: cargo clippy
         run: cargo clippy --all-targets -- -D warnings
 
+  typecheck:
+    name: Type check (mypy)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+
+      # No build needed: mypy reads the sources. The optional drivers and
+      # frameworks are installed so their APIs are checked too.
+      - name: Install mypy and the optional dependencies
+        run: >-
+          python -m pip install mypy==2.4.1 typing_extensions aiosqlite asyncpg aiomysql
+          pydantic fastapi starlette litestar sanic
+
+      # Checks the package and tests/typecheck/usage.py, which pins the
+      # types user code sees (e.g. `await User.where(...).all()` is List[User]).
+      - name: mypy
+        run: mypy
+
   databases:
     name: Live MySQL & PostgreSQL
     runs-on: ubuntu-latest

@@ -5,6 +5,7 @@ import math
 import operator
 import re
 from decimal import Decimal
+from functools import partial
 from typing import TYPE_CHECKING, Any, Callable, Dict, Generic, List, Optional, Tuple, Type, TypeVar, Union
 
 from lunarphase._rust import rust_attr
@@ -614,6 +615,8 @@ class QueryBuilder(Generic[T]):
             return f"{left} {op} ({placeholders})"
 
         if op == "BETWEEN":
+            if not isinstance(right, Literal):
+                raise TypeError(f"BETWEEN expects (low, high) values for {left}")
             low, high = right.value
             low_sql = self._sql_operand(Literal(low), ctx, convert)
             high_sql = self._sql_operand(Literal(high), ctx, convert)
@@ -703,6 +706,8 @@ class QueryBuilder(Generic[T]):
             matches = " OR ".join(f"{value} = {self._json_literal(v, ctx)}" for v in values)
             return f"({matches})" if op == "IN" else f"NOT ({matches})"
         if op == "BETWEEN":
+            if not isinstance(right, Literal):
+                raise TypeError("BETWEEN expects (low, high) values")
             low, high = right.value
             return f"({value} >= {self._json_literal(low, ctx)} AND {value} <= {self._json_literal(high, ctx)})"
         if isinstance(right, Literal):
@@ -1014,7 +1019,7 @@ class CompoundQuery(Generic[T]):
     def order_by(self, field: Any, direction: str = "asc", nulls: Optional[str] = None) -> "CompoundQuery[T]":
         """Sort the combined rows by a result column; ``nulls`` as in QueryBuilder.order_by()."""
         direction_sql, nulls_sql = _parse_order(direction, nulls)
-        name = field.name if isinstance(field, FieldDescriptor) else _check_name(field, _BARE_NAME_RE, "result column name")
+        name = (field.name or "") if isinstance(field, FieldDescriptor) else _check_name(field, _BARE_NAME_RE, "result column name")
         q = self._clone()
         q._order_bys.append((name, direction_sql, nulls_sql))
         return q
@@ -1061,7 +1066,7 @@ class CompoundQuery(Generic[T]):
                 sql = f"SELECT * FROM ({sql}) AS lunarphase_sorted"
             parts: List[str] = []
             for col, direction, nulls in self._order_bys:
-                parts.extend(_order_terms(lambda c=col: c, direction, nulls, ctx.dialect))
+                parts.extend(_order_terms(partial(str, col), direction, nulls, ctx.dialect))
             sql += " ORDER BY " + ", ".join(parts)
         if self._limit is not None:
             sql += f" LIMIT {self._limit}"

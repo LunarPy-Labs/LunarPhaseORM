@@ -38,7 +38,7 @@ class FieldDescriptor(Comparable):
         self.default = default
         self.data_type = data_type
         self.auto_increment = False
-        self.owner_class = None
+        self.owner_class: Optional[type] = None
 
     def __set_name__(self, owner, name: str):
         if not self.name:
@@ -77,7 +77,7 @@ class FieldDescriptor(Comparable):
     # Query expressions
     def _col_ref(self) -> ColumnRef:
         table_name = getattr(self.owner_class, "__tablename__", None) if self.owner_class else None
-        return ColumnRef(self.name, table_name, field=self)
+        return ColumnRef(self.name or "", table_name, field=self)
 
     def _operand(self) -> ASTNode:
         return self._col_ref()

@@ -149,7 +149,7 @@ class SchemaExtractor:
                 else:
                     raise
             for r in rows:
-                col_name = r.get("Field") or r.get("field")
+                col_name = str(r.get("Field") or r.get("field"))
                 columns[col_name] = r.get("Type") or r.get("type") or "VARCHAR(255)"
         elif dialect == "postgres":
             rows = await engine.fetch_all(
