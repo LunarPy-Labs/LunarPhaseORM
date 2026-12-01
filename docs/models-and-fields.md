@@ -70,7 +70,7 @@ article = await Article.create(title="LunarPhaseORM Release", views=100)
 
 ### `.save() -> bool`
 
-Persists changes to the database. Uses Rust `StateTracker` to diff current attributes against initial snapshots:
+Persists changes to the database. Compares the current attributes with the snapshot taken when the instance was loaded or last saved, and updates only the changed columns:
 
 ```python
 article = Article(title="Draft Article", views=0)

@@ -125,7 +125,7 @@ adults = await User.where(User.age >= 18).all()
 
 # --- UPDATE (Selective Dirty Field Tracking) ---
 user = await User.where(id=1).first()
-user.age = 26  # Modifies attribute in Rust StateTracker
+user.age = 26  # Plain attribute; compared with the snapshot on save()
 await user.save()  # Executes: UPDATE users SET age = 26 WHERE id = 1;
 
 # --- DELETE ---

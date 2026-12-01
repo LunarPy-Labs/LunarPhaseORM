@@ -33,15 +33,15 @@ LunarPhaseORM combines the developer ergonomics of the **Active Record** pattern
                                         |
                                         v
 +-----------------------------------------------------------------------------------+
-|                     CORE RUST ENGINE (_lunarphase_rs)                              |
+|                     CORE ENGINE                                                    |
 |   +------------------------------------+  +------------------------------------+  |
-|   |  Rust StateTracker & Dirty Diff    |  |  Rust AST Compiler & Dialects      |  |
-|   |  - Compact Snapshot Allocation     |  |  - SQLite (aiosqlite)              |  |
-|   |  - Zero-overhead Diffing           |  |  - Postgres (asyncpg)              |  |
+|   |  Instance State & Dirty Diff       |  |  Query Compiler & Dialects         |  |
+|   |  - Plain attributes                |  |  - SQLite (aiosqlite)              |  |
+|   |  - Tuple snapshot per instance     |  |  - Postgres (asyncpg)              |  |
 |   |                                    |  |  - MySQL (aiomysql)                |  |
 |   +------------------------------------+  +------------------------------------+  |
 |   +----------------------------------------------------------------------------+  |
-|   |  Rust Auto-Batch Aggregator & Schema Diff Engine                           |  |
+|   |  Sibling Loading / Auto-Batcher  |  Rust Schema Diff Engine (migrations)    |  |
 |   +----------------------------------------------------------------------------+  |
 +-----------------------------------------------------------------------------------+
                                         |
@@ -158,11 +158,11 @@ User.name.is_null()       # WHERE name IS NULL
 
 ## 4. Dirty Tracking System (Snapshot Isolation)
 
-LunarPhaseORM applies the **Snapshot Isolation Pattern** backed by the Rust `StateTracker` struct (`src/state_tracker.rs`).
+Field values are plain instance attributes, so reading and writing them is as fast as any Python attribute. Dirty tracking compares them with a snapshot:
 
-- When a model instance is fetched from DB or hydrated, an initial state snapshot `_state_snapshot` is stored.
-- Property modifications update `_state_current`.
-- Calling `user.save()` computes the diff in Rust and executes an `UPDATE` query **only containing changed columns**.
+- When a model instance is loaded or saved, a snapshot of its field values (`_snapshot`, a tuple) is stored. Mutable values such as JSON dicts and lists are copied, so in-place changes are detected.
+- Assigning `user.age = 25` just sets the attribute; nothing is tracked until you save.
+- Calling `user.save()` compares the attributes with the snapshot and executes an `UPDATE` query **only containing changed columns**.
 - If no fields were modified, `await user.save()` returns `False` and **skips SQL execution completely**.
 
 ```python

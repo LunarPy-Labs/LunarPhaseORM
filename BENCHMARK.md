@@ -1,166 +1,93 @@
-# 📊 LunarPhaseORM Performance & Memory Benchmarks
+# 📊 LunarPhaseORM Performance Benchmarks
 
-This document presents empirical benchmark results and technical performance metrics for **LunarPhaseORM (`v0.1.0`)**. Benchmarks measure execution speed, throughput, latency, and peak tracked memory across the Python ORM layer and native Rust extension (`_lunarphase_rs`).
-
-> **Benchmark note:** Memory figures reported in this document represent **peak memory tracked by `tracemalloc`**, not total process RSS. They should therefore be interpreted as Python-tracked allocation footprints rather than absolute system RAM usage.
+End-to-end measurements of the operations applications actually perform: reading and writing model attributes, hydrating query results, saving rows, and loading relations. The numbers come from [`benchmarks/orm_benchmark.py`](benchmarks/orm_benchmark.py), which you can run yourself.
 
 ---
 
-## 🖥 Environment & Test Specifications
+## 🖥 Environment
 
-- **OS**: macOS (Apple Silicon arm64)
-- **Python**: CPython 3.14 (`abi3-py39` wheel compatibility)
-- **Rust Engine**: Rust 1.80+ compiled with `--release` profile (`maturin develop --release`, LTO enabled)
-- **Benchmark Tooling**: `pytest-benchmark 5.2.3`, `tracemalloc`, Python `time.perf_counter`
-
-> For exact reproducibility, benchmark results should be interpreted together with the CPU model, macOS version, and available system memory of the test machine.
+- **Machine:** Apple M1, macOS (arm64)
+- **Python:** CPython 3.14.4
+- **Database:** SQLite 3.53 in-memory via `aiosqlite` 0.22 (isolates ORM overhead from network latency)
+- **Rust extension:** `_lunarphase_rs` built with `maturin develop --release`
 
 ---
 
-## 1. ⚡ StateTracker Performance & Peak Tracked Memory
+## 🔬 Method
 
-Measures snapshot state initialization, property modification, dirty-diff calculation (`is_dirty`), and snapshot hydration across dataset scales from 10 to 100,000 model objects.
+- **Micro operations** (attribute access, hydration, query building): best of 5 runs of a tight loop, reported per operation.
+- **Database operations:** median of 3,000 operations, so background load on the machine does not skew the result.
+- **Memory:** growth in process RSS while holding 100,000 hydrated instances, measured in a fresh process before anything else runs.
 
-### ⏱ Execution Time Benchmark
-
-| Object Count | Pure Python Time | Rust Core Time | Speedup vs Python |
-|---:|---:|---:|---:|
-| **10** | 83 µs | **55 µs** | 🚀 **1.5× Faster** |
-| **100** | 569 µs | **253 µs** | 🚀 **2.2× Faster** |
-| **1,000** | 5.6 ms | **2.5 ms** | 🚀 **2.3× Faster** |
-| **10,000** | 57.7 ms | **25.1 ms** | 🚀 **2.3× Faster** |
-| **100,000** | 1.01 s | **311.0 ms** | 🚀 **3.2× Faster** |
-
-### 🧠 Peak Tracked Memory Benchmark
-
-| Object Count | Python Tracked Memory | Rust Tracked Memory | Reduction |
-|---:|---:|---:|---:|
-| **10** | 3.2 KB | **1.2 KB** | 🧠 **63.4% Lower** |
-| **100** | 46.3 KB | **6.8 KB** | 🧠 **85.3% Lower** |
-| **1,000** | 454.9 KB | **63.8 KB** | 🧠 **86.0% Lower** |
-| **10,000** | 4.43 MB | **630.6 KB** | 🧠 **86.1% Lower** |
-| **100,000** | **44.25 MB** | **6.10 MB** | 🧠 **86.2% Lower** |
-
-> **Technical Insight:** The Rust `StateTracker` stores state using a native `rustc_hash::FxHashMap<String, FieldEntry>` representation. In this benchmark, the Rust implementation reduced peak tracked memory by **86.2% at 100,000 objects**, corresponding to approximately **38.15 MB less tracked memory** than the Python implementation.
+Memory is deliberately **not** measured with `tracemalloc`, because it only sees allocations made by Python's allocator. Memory allocated by a native extension is invisible to it.
 
 ---
 
-## 2. ⚡ BatchAggregator — Native Integer Foreign-Key Aggregation
+## 1. ⚡ Core ORM operations
 
-Measures relation foreign-key collection and deduplication using single-pass batch ingestion and native numeric key storage (`FxHashSet<i64>`).
+"Before" is the v0.2.x architecture, where field values were stored in a per-instance `StateTracker` (Rust, or the Python fallback). "After" stores field values as plain instance attributes and keeps a compact tuple snapshot for dirty tracking. All three columns come from the same script on the same machine.
 
-### ⏱ Execution Time & Memory Benchmark
+| Operation | Before: Rust tracker | Before: Python tracker | **After** | Speed-up vs Rust tracker |
+|---|---:|---:|---:|---:|
+| Read 3 attributes | 0.80 µs | 0.48 µs | **0.083 µs** | **9.6×** |
+| Write 1 attribute | 0.29 µs | 0.16 µs | **0.048 µs** | **6.1×** |
+| Hydrate 1 row | 2.09 µs | 1.67 µs | **0.86 µs** | **2.4×** |
+| Build + compile a query | 18.9 µs | 19.3 µs | **19.2 µs** | — |
+| `all()` 20,000 rows | 80.0 ms | 81.7 ms | **41.0 ms** | **2.0×** |
+| `save()` (UPDATE) | 92.3 µs | 85.1 µs | **45.5 µs** | **2.0×** |
+| `create()` (INSERT) | 81.4 µs | 86.9 µs | **47.5 µs** | **1.7×** |
+| `where(id=...).first()` | 134.5 µs | 139.3 µs | **55.7 µs** | **2.4×** |
+| Memory per hydrated instance | 911 bytes | 587 bytes | **233 bytes** | **3.9× smaller** |
 
-| Key Objects | Python Set Time | Rust Aggregator Time | Speedup vs Python | Tracked Memory Reduction |
-|---:|---:|---:|---:|---:|
-| **10** | 46 µs | **41 µs** | 🚀 **1.1× Faster** | 🧠 **70.4% Lower** |
-| **100** | 47 µs | **42 µs** | 🚀 **1.1× Faster** | 🧠 **90.6% Lower** |
-| **1,000** | 1.1 ms | **1.0 ms** | 🚀 **1.1× Faster** | 🧠 **55.7% Lower** |
-| **10,000** | 10.2 ms | **1.2 ms** | 🚀 **8.6× Faster** | 🧠 **91.0% Lower** |
-| **100,000** | **102.6 ms** | **2.6 ms** | 🚀 **38.8× Faster** | 🧠 **99.0% Lower** |
+### Where the gains come from
 
-> **Technical Insight:** The optimized Rust implementation stores numeric foreign keys directly as `i64` values inside an `FxHashSet`, avoiding intermediate string representation. At 100,000 keys, the measured execution time decreased from **102.6 ms to 2.6 ms**, resulting in a **38.8× speedup** in this specific numeric-key aggregation workload.
-
----
-
-## 3. 🚀 Model Hydration & Mass Instantiation
-
-Measures the throughput of instantiating active ORM `Model` instances from raw database query rows (`dict`).
-
-| Dataset Size | Duration | Throughput | Peak Tracked Memory |
-|---:|---:|---:|---:|
-| **1,000 Rows** | 6.1 ms | **163,393 ops/sec** | 145.3 KB |
-| **10,000 Rows** | 60.5 ms | **165,168 ops/sec** | 1.38 MB |
-| **100,000 Rows** | 704.5 ms | **141,937 ops/sec** | 13.73 MB |
-
-> **Technical Insight:** LunarPhaseORM processed approximately **141,000 model hydration operations per second** at the 100,000-row scale, with **13.73 MB of peak tracked memory** recorded by the benchmark.
+- **Plain attributes.** Every attribute read or write used to call into the state tracker, which in the Rust version meant crossing the Python/Rust boundary. Field values are now ordinary instance attributes, and the snapshot is compared only when you call `save()` or check `is_dirty`.
+- **Generated hydrators.** Each model gets a generated row-to-instance function, the same technique `dataclasses` uses. Rows are read by index straight from the driver (`sqlite3.Row`, `asyncpg.Record`, MySQL tuples), without building an intermediate dict per row. The SQLite driver alone needs about 24 ms to fetch the 20,000 rows, so the ORM's remaining share of `all()` is under 1 µs per row.
+- **One thread round trip per SQLite statement.** `aiosqlite` runs SQLite on a worker thread, and each round trip costs about 40 µs. A query used to make one round trip per cursor step (execute, fetch, close); it now runs all of them in a single call.
 
 ---
 
-## 4. 🛠 Rust Schema Diff Engine
+## 2. 🎯 N+1 queries in plain loops
 
-Measures the duration required by the native Rust `SchemaDiffEngine` to compare database schema introspection data against ORM model metadata and generate migration DDL statements.
+Load 100 authors with 5 posts each, then loop over them:
 
-| Table Column Count | Schema Diff Duration | Generated DDL |
-|---:|---:|---:|
-| **10 Columns** | **13 µs** | 5 `ALTER TABLE` Statements |
-| **50 Columns** | **57 µs** | 5 `ALTER TABLE` Statements |
-| **100 Columns** | **106 µs** | 5 `ALTER TABLE` Statements |
-| **500 Columns** | **502 µs** | 5 `ALTER TABLE` Statements |
-
-> **Technical Insight:** The Rust schema comparison and DDL-generation stage completed in **502 µs for a 500-column schema** in this benchmark. The measurement covers schema comparison and DDL generation; it does **not** include database connection, lock acquisition, disk I/O, or execution of the generated SQL statements.
-
----
-
-## 5. 🔄 Unit of Work & Identity Map Transactions
-
-Measures atomic transaction session handling (`async with uow.begin()`) together with identity-map registration across different record counts.
-
-| Records in Session | Transaction Session Duration | Transaction Model |
-|---:|---:|---|
-| **100 Records** | 13.2 ms | Atomic Batch Transaction |
-| **1,000 Records** | 131.9 ms | Atomic Batch Transaction |
-| **5,000 Records** | 649.2 ms | Atomic Batch Transaction |
-
-> **Technical Insight:** The measured transaction workload demonstrates approximately linear scaling across the tested record counts while maintaining atomic transaction semantics and identity-map registration.
-
----
-
-## 6. 🎯 N+1 Query Resolution
-
-Compares sequential relation access against automatic micro-task batching through `DeferredAutoBatcher`.
-
-| Query Approach | SQL Queries | Execution Time | Result |
-|---|---:|---:|---:|
-| **Sequential N+1 Access** | 100 | 16.7 ms | Baseline |
-| **Deferred Auto-Batcher** | **1** | **3.3 ms** | 🚀 **5.1× Faster** |
-
-### Observed Results
-
-- **5.1× faster** execution in the benchmark.
-- Approximately **80.2% lower measured latency**.
-- SQL round trips reduced from **100 → 1**, representing **99% fewer query round trips** in this workload.
-
-> **Technical Insight:** `DeferredAutoBatcher` consolidates deferred relation accesses into a single batch query, substantially reducing the number of database round trips. The benchmark measures query execution latency; actual network-byte reduction depends on query payload and database response sizes.
-
----
-
-# 📈 Summary of Key Results
-
-| Component | Key Result |
-|---|---|
-| **StateTracker** | **3.2× faster** at 100K objects |
-| **StateTracker Memory** | **86.2% lower tracked memory** at 100K |
-| **BatchAggregator** | **38.8× faster** at 100K numeric keys |
-| **BatchAggregator Memory** | **99.0% lower tracked memory** at 100K |
-| **Model Hydration** | **141,937 ops/sec** at 100K rows |
-| **SchemaDiffEngine** | **502 µs** for 500-column schema diff |
-| **UnitOfWork** | Approximately linear scaling through 5K records |
-| **N+1 Auto-Batching** | **5.1× faster**, 100 → 1 SQL round trip |
-
----
-
-# 💻 How to Reproduce Benchmarks
-
-Run the benchmark scripts locally inside the project virtual environment:
-
-```bash
-# 1. Compile Rust Core with Release Optimizations
-maturin develop --release
-
-# 2. Run pytest-benchmark Suite
-pytest tests/test_benchmarks.py \
-  --benchmark-only \
-  --benchmark-sort=mean
-
-# 3. Run Advanced Multi-Scale Benchmark
-python benchmarks/advanced_scale_benchmark.py
-
-# 4. Run 3-Way Diagnostic Benchmark
-python benchmarks/diagnostic_3way_benchmark.py
-
-# 5. Run Comprehensive ORM Benchmark Suite
-python benchmarks/comprehensive_orm_benchmark.py
+```python
+for author in await Author.all():
+    await author.posts
 ```
 
-> **Methodology:** Results are empirical measurements from the specified test environment. Benchmark results may vary depending on CPU architecture, operating-system scheduling, Python build, compiler configuration, database environment, and system workload. Comparative claims should therefore be reproduced under identical conditions before being generalized to other environments.
+| Strategy | SQL queries | Time |
+|---|---:|---:|
+| One query per author (`sibling_loading(False)`, the pre-0.3 behaviour) | 101 | 14.6 ms |
+| **Sibling loading (default)** | **2** | **1.3 ms** |
+
+The speed-up is about 11× on in-memory SQLite. Against a networked database the gap is larger, because each of the 99 avoided queries also pays network latency.
+
+---
+
+## 3. 🦀 About the Rust extension
+
+Measured findings that changed the design:
+
+- **`StateTracker`.** Per instance, it used more memory than the pure-Python tracker (911 vs 587 bytes), and reads and writes were slower, because each one crossed the FFI boundary. It is still exported for compatibility, but `Model` no longer uses it.
+- **`QueryCompiler`.** Building a single `INSERT` statement took about 0.89 µs in Rust versus 0.29 µs in Python. Converting the arguments across the FFI boundary costs more than the work itself. INSERT/UPDATE/DELETE statements are now built in Python and cached.
+- **`BatchAggregator`.** Deduplicating 100,000 integer keys took 1.27 ms, against 1.16 ms for Python's built-in `set()`, which is also implemented in C. It is not used at runtime.
+- **`SchemaDiffEngine`.** Still used for migration diffs. It is not on a hot path.
+
+**Retracted figures.** Earlier versions of this document claimed 86% lower memory for `StateTracker` and a 38.8× speed-up for `BatchAggregator`. Both are withdrawn:
+- The memory figures came from `tracemalloc`, which cannot see memory allocated by Rust.
+- The `BatchAggregator` baseline was a Python `for` loop calling `set.add()`. That loop was timed under `tracemalloc`, and its timing also included building the key list. A fair baseline is a single `set(keys)` call.
+
+---
+
+## 💻 Reproduce
+
+```bash
+maturin develop --release --extras test
+python benchmarks/orm_benchmark.py          # Markdown table
+python benchmarks/orm_benchmark.py --json   # raw numbers
+```
+
+To get the "before" columns, check out commit `37c30c0` and run the same script against it. Use `LUNARPHASE_DISABLE_RUST=1` for the Python-tracker column.
+
+> Results depend on CPU, Python build, database and system load. Compare versions on the same machine with the same script.

@@ -10,8 +10,35 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Upgraded `pyo3` from 0.22.6 to 0.30.1, which fixes RUSTSEC-2025-0020 (buffer overflow risk in `PyString::from_object`, affecting pyo3 < 0.24.1).
 
+### Performance
+
+Measured with `benchmarks/orm_benchmark.py`; see [BENCHMARK.md](BENCHMARK.md) for the method and the full table.
+
+| Operation | Before | After |
+|---|---|---|
+| Reading an attribute | ~0.27 µs | **~0.03 µs** |
+| Writing an attribute | 0.29 µs | **0.05 µs** |
+| Hydrating a row | 2.09 µs | **0.86 µs** |
+| `all()` on 20,000 rows (SQLite) | 80 ms | **41 ms** |
+| `save()` (SQLite) | 92 µs | **46 µs** |
+| `create()` (SQLite) | 81 µs | **48 µs** |
+| `where(id=...).first()` (SQLite) | 135 µs | **56 µs** |
+| Memory per instance | 911 bytes | **233 bytes** |
+
+- **Plain attributes.** Field values are stored as plain instance attributes, with a tuple snapshot for dirty tracking, instead of in a per-instance `StateTracker`.
+- **Generated hydrators.** Each model gets generated hydrators that read the driver's rows by position, without building a dict per row.
+- **One thread round trip per SQLite statement.** Previously each statement took one round trip per cursor step.
+- **Cached SQL.** INSERT, UPDATE and DELETE statements are built in Python and cached. PostgreSQL inserts return only the primary key.
+- **Faster `exists()`.** It runs `SELECT 1 ... LIMIT 1` instead of `COUNT(*)`.
+
 ### Changed
 
+- `Model` no longer uses the Rust `StateTracker`, the Python `PyStateTracker` or the Rust `QueryCompiler`.
+  - All three classes are still exported, but the internal `instance._state` attribute is gone.
+  - Field values now live in the instance `__dict__`, so `vars(user)` shows them.
+  - Row columns that are not model fields are no longer kept on the instance.
+- `repr()` shows the model's real primary-key name (e.g. `<Tag code='py'>`).
+- Defining a field whose name hides a `Model` attribute (e.g. `first = StringField()`, which would break `Model.first()`) raises `TypeError`. The names `_snapshot`, `_persisted`, `_relation_cache` and `_sibling_group` are reserved.
 - Using Python's `and`, `or` or `not` on a query condition (e.g. `where(a and b)`) raises `TypeError`. Previously one of the conditions was silently dropped.
 - `save()` and `delete()` on a stored instance that has no primary key value raise `ValueError` instead of running `... WHERE id = NULL`, which matched nothing.
 - `count()` on a query with `group_by()` or `distinct()` counts groups / distinct rows.
@@ -58,6 +85,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
     - `join(on=Post.author_id == Author.id)` accepts conditions.
 - `mysql` and `postgres` extras, e.g. `pip install "lunarphase-orm[postgres]"`. The `mysql` extra also installs `cryptography`, which MySQL 8's default authentication needs without TLS. Missing-driver errors now point to these extras.
 
+- `DatabaseEngine.fetch_rows(sql, params)` returns `(column_names, rows)` with the driver's index-accessible rows. Custom engines inherit a default implementation built on `fetch_all()`.
+
+### Fixed
+
+- On PostgreSQL and MySQL, a `?` inside a string literal, quoted identifier or comment was treated as a placeholder. For example, `Raw("note = 'why?'")` became `note = 'why$1'`, which corrupted the literal and shifted the parameters.
+
 ### Removed
 
 - The unused `pydantic` dependency.
@@ -65,6 +98,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### CI
 
 - Integration tests against live MySQL 8.4 and PostgreSQL 17 servers.
+- Differential fuzz test of the query compiler. It checks random conditions against a Python model of SQL three-valued logic, on SQLite, MySQL and PostgreSQL.
 - The release workflow works on current GitHub runners: Python 3.9 is no longer available on `ubuntu-latest`, and the `macos-14` image was retired.
 - Before publishing, the release workflow checks every distribution with `twine check` and installs the Linux wheel on Debian 11 for a smoke test.
 - Publishing uses PyPI trusted publishing instead of an API token.

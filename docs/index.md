@@ -22,10 +22,9 @@ The framework combines an Active Record interface (`model.save()`, `Model.create
                                  ▼
 +-------------------------------------------------------------------+
 |               Native Rust Extension (_lunarphase_rs)              |
-|  - StateTracker (FxHashMap<String, FieldEntry> Snapshot)          |
-|  - BatchAggregator (FxHashSet<i64> & FxHashSet<String>)           |
-|  - QueryCompiler (Pre-allocated String Buffers & Dialects)        |
 |  - SchemaDiffEngine (Model vs Database DDL Comparison)            |
+|  - StateTracker / QueryCompiler / BatchAggregator (legacy, unused |
+|    by the ORM; see Core Architecture)                             |
 +-------------------------------------------------------------------+
 ```
 
@@ -33,7 +32,7 @@ The framework combines an Active Record interface (`model.save()`, `Model.create
 
 ## Architectural Objectives
 
-1. **Memory Allocation Efficiency**: Model snapshot tracking and dirty field comparisons are offloaded to C-contiguous Rust memory structures (`FxHashMap`), avoiding per-instance Python dictionary graph creation.
+1. **Memory & CPU Efficiency**: Field values are plain instance attributes, with a compact tuple snapshot for dirty tracking (~233 bytes per instance). Hydrators are generated per model and read driver rows directly.
 2. **N+1 Query Resolution**: Relationship queries are deferred and batched into single `WHERE id IN (...)` operations via `asyncio.get_running_loop().call_soon()`.
 3. **Selective Field Updates**: Dirty attribute tracking ensures SQL `UPDATE` statements format only fields modified since the last snapshot hydration.
 4. **C-API Compatibility**: Rust modules are compiled using standard `PyO3` bindings under Python C-API ABI3 specifications (`cp39-abi3`), enabling binary wheel execution across CPython 3.9 through 3.14+.
@@ -46,7 +45,7 @@ The framework combines an Active Record interface (`model.save()`, `Model.create
 |---|---|---|
 | [`lunarphase.core.model`](models-and-fields.md) | Metaclass attribute registration and Active Record API | `ModelBase`, `Model` |
 | [`lunarphase.core.fields`](models-and-fields.md) | Attribute descriptors and AST expression construction | `FieldDescriptor`, `PrimaryKeyField`, `StringField`, `IntegerField` |
-| [`lunarphase.core.state`](architecture.md) | Snapshot management and dirty field identification | `StateTracker` (Rust bridge), `PyStateTracker` (Fallback) |
+| [`lunarphase.core.state`](architecture.md) | Legacy state trackers (no longer used by `Model`) | `StateTracker` (Rust), `PyStateTracker` |
 | [`lunarphase.query.builder`](query-builder.md) | AST compilation and parameter binding | `QueryBuilder`, `ColumnRef`, `BinaryOp` |
 | [`lunarphase.query.batcher`](relations-and-batching.md) | Event loop micro-task batching scheduler | `DeferredAutoBatcher`, `BatchAggregator` |
 | [`lunarphase.core.uow`](unit-of-work.md) | Transaction boundaries and identity mapping | `UnitOfWork`, `IdentityMap` |
