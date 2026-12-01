@@ -286,9 +286,9 @@ async def test_phase7_queries_on_server(db):
 @pytest.mark.asyncio
 async def test_json_paths_on_server(db):
     await LvAuthor.bulk_create([
-        {"name": "lamp", "meta": {"color": "red", "price": 25, "dims": {"w": 10}, "tags": ["home"], "eco": True}},
-        {"name": "desk", "meta": {"color": "brown", "price": 120.5, "dims": {"w": 140}, "tags": ["office"], "eco": False}},
-        {"name": "pen", "meta": {"color": "red", "price": 2, "dims": None, "tags": []}},
+        {"name": "lamp", "meta": {"color": "red", "price": 25, "dims": {"w": 10}, "tags": ["home"], "eco": True, "rank": 1}},
+        {"name": "desk", "meta": {"color": "brown", "price": 120.5, "dims": {"w": 140}, "tags": ["office"], "eco": False, "rank": 5}},
+        {"name": "pen", "meta": {"color": "red", "price": 2, "dims": None, "tags": [], "rank": None}},
         {"name": "rock", "meta": {}},
     ])
     meta = LvAuthor.meta
@@ -306,6 +306,10 @@ async def test_json_paths_on_server(db):
     assert await names(meta["color"].like("b%")) == ["desk"]
     assert await names(meta["dims"] == None) == ["pen", "rock"]  # noqa: E711  missing key + JSON null
     assert await names(meta["dims"].is_not_null()) == ["desk", "lamp"]
+    # JSON null behaves like SQL NULL: comparisons are UNKNOWN (so NOT excludes
+    # it too), and it groups with missing keys, as on SQLite.
+    assert await names(~(meta["rank"] > 2)) == ["lamp"]
+    assert await LvAuthor.query().group_by(meta["rank"]).count() == 3  # 1, 5, NULL (pen + rock)
 
     rows = await (
         LvAuthor.query().where(meta["price"].is_not_null()).order_by(meta["price"], "desc")

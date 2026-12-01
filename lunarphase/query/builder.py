@@ -446,22 +446,28 @@ class QueryBuilder(Generic[T]):
         return _check_name(node.field._col_ref().full_name(), _COLUMN_RE, "column name")
 
     def _json_value(self, node: JSONPath, ctx: _Ctx) -> str:
-        """The JSON value at the path, comparable and orderable by JSON type."""
+        """The JSON value at the path, comparable and orderable by JSON type.
+
+        A JSON ``null`` is turned into SQL NULL on PostgreSQL and MySQL (as
+        SQLite's json_extract already does), so a null and a missing key
+        behave alike everywhere: comparisons are UNKNOWN, they group
+        together and sort where the dialect puts NULLs.
+        """
         node._operand()  # rejects an empty path
         col = self._json_column(node)
         if ctx.dialect == "postgres":
-            return f"({col}::jsonb #> '{node.pg_path()}')"
+            return f"NULLIF(({col}::jsonb #> '{node.pg_path()}'), 'null'::jsonb)"
         if ctx.dialect == "mysql":
-            return f"JSON_EXTRACT({col}, '{node.json_path()}')"
+            return f"NULLIF(JSON_EXTRACT({col}, '{node.json_path()}'), CAST('null' AS JSON))"
         return f"json_extract({col}, '{node.json_path()}')"
 
     def _json_text(self, node: JSONPath, ctx: _Ctx) -> str:
-        """The value as unquoted text (for LIKE)."""
+        """The value as unquoted text (for LIKE); JSON null is SQL NULL."""
         col = self._json_column(node)
         if ctx.dialect == "postgres":
-            return f"({col} #>> '{node.pg_path()}')"
+            return f"({col} #>> '{node.pg_path()}')"  # already NULL for JSON null
         if ctx.dialect == "mysql":
-            return f"JSON_UNQUOTE(JSON_EXTRACT({col}, '{node.json_path()}'))"
+            return f"JSON_UNQUOTE({self._json_value(node, ctx)})"  # else "null" would be text
         return f"json_extract({col}, '{node.json_path()}')"
 
     def _json_select(self, node: JSONPath, ctx: _Ctx) -> str:
@@ -491,14 +497,8 @@ class QueryBuilder(Generic[T]):
 
     @staticmethod
     def _json_null_check(value_sql: str, ctx: _Ctx, negate: bool) -> str:
-        # SQLite returns NULL for both a missing key and JSON null; the others
-        # return SQL NULL for a missing key and a JSON null value otherwise.
-        if ctx.dialect not in ("postgres", "mysql"):
-            return f"{value_sql} IS {'NOT ' if negate else ''}NULL"
-        null = "'null'::jsonb" if ctx.dialect == "postgres" else "CAST('null' AS JSON)"
-        if negate:
-            return f"({value_sql} IS NOT NULL AND {value_sql} <> {null})"
-        return f"({value_sql} IS NULL OR {value_sql} = {null})"
+        # _json_value already maps JSON null to SQL NULL on every dialect.
+        return f"{value_sql} IS {'NOT ' if negate else ''}NULL"
 
     def _sql_json_comparison(self, path: JSONPath, op: str, right: ASTNode, ctx: _Ctx) -> str:
         if op in ("LIKE", "NOT LIKE"):

@@ -307,6 +307,7 @@ rows = await (
 ```
 
 - Comparisons respect JSON types on every database: numbers compare as numbers (`120.5 > 25`), strings as strings, `True` matches JSON `true`.
+- A JSON `null` behaves exactly like SQL `NULL` (and like a missing key) on every database. Comparisons with it are unknown, it groups with missing keys, and it sorts where the database puts NULLs.
 - Path keys may contain letters, digits, `_` and `-`; array indexes are non-negative integers.
 - Compiles to `json_extract` (SQLite), `jsonb #>` (PostgreSQL) and `JSON_EXTRACT` (MySQL). On PostgreSQL, `Sum` / `Avg` / `Min` / `Max` over a JSON path aggregate numeric values only.
 

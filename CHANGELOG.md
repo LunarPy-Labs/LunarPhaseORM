@@ -89,6 +89,11 @@ Measured with `benchmarks/orm_benchmark.py`; see [BENCHMARK.md](BENCHMARK.md) fo
 
 ### Fixed
 
+- A JSON `null` behaved like a regular value on PostgreSQL and MySQL. It is now SQL NULL on every database, like a missing key and like SQLite already did. Before the fix:
+  - `~(Product.attrs["rank"] > 2)` matched rows whose `rank` was `null`;
+  - `GROUP BY` and `ORDER BY` separated `null` from missing keys;
+  - MySQL's `LIKE` could match the text `"null"`.
+  Found by the extended fuzz tests.
 - On PostgreSQL and MySQL, a `?` inside a string literal, quoted identifier or comment was treated as a placeholder. For example, `Raw("note = 'why?'")` became `note = 'why$1'`, which corrupted the literal and shifted the parameters.
 
 ### Removed
@@ -98,7 +103,7 @@ Measured with `benchmarks/orm_benchmark.py`; see [BENCHMARK.md](BENCHMARK.md) fo
 ### CI
 
 - Integration tests against live MySQL 8.4 and PostgreSQL 17 servers.
-- Differential fuzz test of the query compiler. It checks random conditions against a Python model of SQL three-valued logic, on SQLite, MySQL and PostgreSQL.
+- Differential fuzz tests of the query compiler on SQLite, MySQL and PostgreSQL. They check random queries against a Python model of SQL semantics, including three-valued logic and each dialect's NULL ordering. The queries cover `WHERE`, `ORDER BY`/`LIMIT`/`OFFSET`, `GROUP BY`/`HAVING` and set operations, over int, float, text, datetime, boolean and JSON-path values.
 - The release workflow works on current GitHub runners: Python 3.9 is no longer available on `ubuntu-latest`, and the `macos-14` image was retired.
 - Before publishing, the release workflow checks every distribution with `twine check` and installs the Linux wheel on Debian 11 for a smoke test.
 - Publishing uses PyPI trusted publishing instead of an API token.
