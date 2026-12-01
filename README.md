@@ -31,7 +31,7 @@
 - 🛡️ **Type-Safe Query Builder**: Fluent API with native Python operator overloading (`User.age > 18`) producing AST query nodes cleanly.
 - 🔄 **Unit of Work & Session Transactions**: Guarantees object identity via `IdentityMap` and provides atomic transaction blocks (`async with session.begin()`) with automatic rollback on failure.
 - 🌐 **Web Framework Integration**: FastAPI, Starlette, Litestar and Sanic. Each request gets its own Unit of Work, committed before the response is sent, and `Model.to_pydantic()` generates request/response schemas. See [Web Frameworks](docs/web-frameworks.md).
-- 🛠 **CLI Auto-Migration System**: Automated database schema diffing and reversible DDL script generation (`lunarphase make:migration`, `migrate`, `rollback`, `status`).
+- 🛠 **CLI Auto-Migration System**: Automated database schema diffing and reversible DDL script generation (`lunarphase make:migration`, `migrate`, `rollback`, `status`), including `FOREIGN KEY` constraints with `ON DELETE CASCADE` / `SET NULL` / `RESTRICT` from `ForeignKeyField`.
 
 ---
 

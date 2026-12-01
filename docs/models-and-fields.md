@@ -38,7 +38,8 @@ from lunarphase import (
     FloatField,
     BooleanField,
     DateTimeField,
-    JSONField
+    JSONField,
+    ForeignKeyField,
 )
 ```
 
@@ -53,6 +54,42 @@ from lunarphase import (
 | `BooleanField` | `name=None`, `nullable=True`, `default=None` | `BOOLEAN` | `is_published = BooleanField(default=False)` |
 | `DateTimeField` | `name=None`, `nullable=True`, `default=None` | `DATETIME` (PostgreSQL: `TIMESTAMP`) | `created_at = DateTimeField()` |
 | `JSONField` | `name=None`, `nullable=True`, `default=None` | `JSON` (PostgreSQL: `JSONB`) | `tags = JSONField(default=[])` |
+| `ForeignKeyField` | `target`, `on_delete="RESTRICT"`, `nullable=True`, `default=None` | the target key's type + `FOREIGN KEY` | `author_id = ForeignKeyField(Author, on_delete="CASCADE")` |
+
+### Foreign Keys (`ForeignKeyField`)
+
+`ForeignKeyField` is a column holding another model's primary key. Migrations create a `FOREIGN KEY` constraint for it, so the database itself keeps the data consistent:
+
+```python
+class Author(Model):
+    name = StringField(nullable=False)
+    posts = HasMany(lambda: Post)                  # foreign_key= found automatically
+
+class Post(Model):
+    author_id = ForeignKeyField(Author, on_delete="CASCADE", nullable=False)
+    author = BelongsTo(Author)                     # uses author_id
+
+class Comment(Model):
+    post_id = ForeignKeyField(lambda: Post, on_delete="CASCADE", nullable=False)   # lambda: defined later
+
+class Profile(Model):
+    author_id = ForeignKeyField(Author, on_delete="SET NULL")    # nullable by default
+```
+
+| `on_delete` | When the referenced row is deleted |
+|---|---|
+| `"RESTRICT"` (default) | the delete fails while rows still reference it |
+| `"CASCADE"` | the referencing rows are deleted too (and their own `CASCADE` children) |
+| `"SET NULL"` | the column is set to `NULL`; needs `nullable=True` |
+| `"NO ACTION"` | like `RESTRICT`, checked at the end of the statement |
+
+- Inserting or updating a row that points at a missing parent fails with the driver's integrity error, on every database. SQLite enforces foreign keys because LunarPhaseORM enables `PRAGMA foreign_keys` on its connections.
+- The column type follows the target's primary key (`INTEGER` for `PrimaryKeyField`, `VARCHAR(255)` for a `StringField` key).
+- `ON DELETE` runs in the database. Instances already loaded in memory are not updated, and neither are their cached relations: query again to see the result.
+- Relations (`BelongsTo`, `HasMany`, `HasOne`) use the `ForeignKeyField` that points at the related model when `foreign_key=` is omitted. If a model has several foreign keys to the same model (`sender_id`, `recipient_id`), pass `foreign_key=`.
+- A plain `IntegerField` still works with relations (`foreign_key="author_id"`), without a constraint.
+
+See [Migrations](migrations-cli.md#3-foreign-keys-in-migrations) for how the constraints are created and changed.
 
 ---
 

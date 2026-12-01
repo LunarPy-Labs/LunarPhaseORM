@@ -114,6 +114,12 @@ Measured with `benchmarks/orm_benchmark.py`; see [BENCHMARK.md](BENCHMARK.md) fo
   - A failed commit is answered by the app's error handling, so a handler registered for the exception can choose the status. Sanic would otherwise only log errors from response middleware and send the original response.
   - The engine is connected and disconnected with the server, in every worker.
 - `get_or_404(Model, pk)` for FastAPI, Litestar and Sanic.
+- **Foreign key constraints:** `ForeignKeyField(Target, on_delete="CASCADE" | "SET NULL" | "RESTRICT" | "NO ACTION")` is a column holding another model's primary key. Migrations create a `FOREIGN KEY` constraint for it, so the database rejects references to missing rows and applies `ON DELETE` on SQLite, PostgreSQL and MySQL.
+  - PostgreSQL and MySQL: `ALTER TABLE ... ADD CONSTRAINT` after the tables are created. Models can be listed in any order and can reference each other in cycles. MySQL ignores `REFERENCES` written in a column definition, so a separate constraint is required there.
+  - SQLite: the reference is part of the column definition, because SQLite cannot add constraints later.
+  - Migrations read the existing constraints from the database. They add, change (drop + add) or drop them as the models change, and running `make:migration` again finds nothing to do. SQLite cannot change the constraint of an existing column without rebuilding the table, so a `MigrationWarning` explains what was left out.
+  - `BelongsTo`, `HasMany` and `HasOne` find the `ForeignKeyField` that points at the related model when `foreign_key=` is omitted, and raise a clear error when there are several.
+  - `Model.to_pydantic()` types the column like the referenced key.
 - `mysql` and `postgres` extras, e.g. `pip install "lunarphase-orm[postgres]"`. The `mysql` extra also installs `cryptography`, which MySQL 8's default authentication needs without TLS. Missing-driver errors now point to these extras.
 
 - `DatabaseEngine.fetch_rows(sql, params)` returns `(column_names, rows)` with the driver's index-accessible rows. Custom engines inherit a default implementation built on `fetch_all()`.

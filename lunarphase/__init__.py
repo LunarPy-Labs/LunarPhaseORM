@@ -8,6 +8,7 @@ from lunarphase.core.model import Model, ModelBase
 from lunarphase.core.fields import (
     FieldDescriptor,
     PrimaryKeyField,
+    ForeignKeyField,
     IntegerField,
     StringField,
     FloatField,
@@ -29,6 +30,7 @@ __all__ = [
     "ModelBase",
     "FieldDescriptor",
     "PrimaryKeyField",
+    "ForeignKeyField",
     "IntegerField",
     "StringField",
     "FloatField",

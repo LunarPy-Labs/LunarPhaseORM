@@ -25,6 +25,7 @@ from lunarphase.core.fields import (
     DateTimeField,
     FieldDescriptor,
     FloatField,
+    ForeignKeyField,
     IntegerField,
     JSONField,
     PrimaryKeyField,
@@ -64,6 +65,8 @@ def _require_pydantic() -> None:
 
 def python_type(field: FieldDescriptor) -> Any:
     """The Python type of a field's values (``Any`` for JSON and custom fields)."""
+    if isinstance(field, ForeignKeyField):
+        return python_type(field.target_field)  # the referenced key's type
     for field_cls, py_type in _PYTHON_TYPES:
         if isinstance(field, field_cls):
             return py_type

@@ -20,6 +20,7 @@ from lunarphase import (
     BooleanField,
     DateTimeField,
     JSONField,
+    ForeignKeyField,
     
     # Relationships
     HasMany,
@@ -92,12 +93,13 @@ class Post(Model):
     __tablename__ = "posts"
 
     id = PrimaryKeyField()
-    user_id = IntegerField(nullable=False)
+    # FOREIGN KEY constraint; deleting the user deletes their posts
+    user_id = ForeignKeyField(User, on_delete="CASCADE", nullable=False)
     title = StringField(nullable=False)
     content = StringField(nullable=True)
     
-    # Relationships
-    author = BelongsTo(User, foreign_key="user_id")
+    # Relationships (foreign_key= found from user_id)
+    author = BelongsTo(User)
 ```
 
 ---

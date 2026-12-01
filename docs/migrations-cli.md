@@ -129,3 +129,23 @@ $ lunarphase rollback
 Rolling back migration: 1723872000_create_users_table.py
 Successfully rolled back: 1723872000_create_users_table.py
 ```
+
+---
+
+## 3. Foreign Keys in Migrations
+
+`make:migration` creates a `FOREIGN KEY ... ON DELETE ...` constraint for every [`ForeignKeyField`](models-and-fields.md#foreign-keys-foreignkeyfield):
+
+| Change | SQLite | PostgreSQL / MySQL |
+|---|---|---|
+| New table | `REFERENCES ...` in the column definition | `ALTER TABLE ... ADD CONSTRAINT fk_<table>_<column> ...` after all tables are created |
+| New `ForeignKeyField` column | `ADD COLUMN ... REFERENCES ...` | `ADD COLUMN`, then `ADD CONSTRAINT` |
+| `on_delete` or target changed | warning, not generated | `DROP` the old constraint, `ADD` the new one |
+| Column no longer a `ForeignKeyField` | warning, not generated | `DROP CONSTRAINT` (`DROP FOREIGN KEY` on MySQL) |
+| Column dropped | dropped with its constraint | constraint dropped first, then the column |
+
+- Models may be passed in any order and may reference each other in a cycle. Referenced tables are created first, and the downgrade drops the constraints before the tables.
+- Running `make:migration` again after `migrate` finds no changes: existing constraints are read from the database (`PRAGMA foreign_key_list`, `pg_constraint`, `information_schema`).
+- **SQLite** cannot add, change or remove the constraint of an existing column without rebuilding the table. The generator then emits a `MigrationWarning` and leaves the change out. To apply such a change, rebuild the table yourself with [SQLite's procedure](https://www.sqlite.org/lang_altertable.html#otheralter), outside `lunarphase migrate`. The rebuild needs foreign keys turned off, which is impossible inside a migration because each one runs in a transaction. With foreign keys on, dropping the old table fires the `ON DELETE` actions of other tables, so for example `CASCADE` would delete their rows.
+- Constraint names are `fk_<table>_<column>`, shortened with a hash past 60 characters.
+

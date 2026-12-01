@@ -1,14 +1,20 @@
 from __future__ import annotations
 
-from typing import Any, Dict, List, Tuple, Type
+import warnings
+from typing import Any, Dict, List, Set, Tuple, Type
 
 from lunarphase._rust import rust_attr
+from lunarphase.core.fields import ForeignKeyField
 from lunarphase.core.model import Model
 from lunarphase.db.engine import get_engine
-from lunarphase.migrations.schema import SchemaExtractor
+from lunarphase.migrations.schema import ForeignKeySpec, SchemaExtractor, model_foreign_keys
 
 RustSchemaDiffEngine = rust_attr("SchemaDiffEngine")
 HAS_RUST_DIFF = RustSchemaDiffEngine is not None
+
+
+class MigrationWarning(UserWarning):
+    """A model change the generated migration cannot apply (see the message)."""
 
 
 def diff_table(
@@ -40,27 +46,122 @@ def diff_table(
     return upgrade, downgrade
 
 
+def parents_first(models: List[Type[Model]]) -> List[Type[Model]]:
+    """Models ordered so referenced tables come before the tables that reference
+    them (stable otherwise; models in a reference cycle keep their order)."""
+    included = set(models)
+    ordered: List[Type[Model]] = []
+    done: Set[Type[Model]] = set()
+    visiting: Set[Type[Model]] = set()
+
+    def visit(model: Type[Model]) -> None:
+        if model in done or model in visiting:
+            return
+        visiting.add(model)
+        for field in model._fields.values():
+            if isinstance(field, ForeignKeyField):
+                target = field.target_model
+                if target in included and target is not model:
+                    visit(target)
+        visiting.discard(model)
+        done.add(model)
+        ordered.append(model)
+
+    for model in models:
+        visit(model)
+    return ordered
+
+
+def _add_constraint(table: str, fk: ForeignKeySpec) -> str:
+    return (
+        f"ALTER TABLE {table} ADD CONSTRAINT {fk.name} FOREIGN KEY ({fk.column}) "
+        f"REFERENCES {fk.ref_table} ({fk.ref_column}) ON DELETE {fk.on_delete};"
+    )
+
+
+def _drop_constraint(table: str, fk: ForeignKeySpec, dialect: str) -> str:
+    if dialect == "mysql":
+        return f"ALTER TABLE {table} DROP FOREIGN KEY {fk.name};"
+    return f"ALTER TABLE {table} DROP CONSTRAINT {fk.name};"
+
+
+def _sqlite_foreign_key_warnings(
+    table: str, model_fks: Dict[str, ForeignKeySpec], db_fks: Dict[str, ForeignKeySpec],
+    model_columns: Dict[str, Any], db_columns: Dict[str, str],
+) -> None:
+    """SQLite cannot add, change or remove the foreign key of an existing
+    column without rebuilding the table, which the generator does not do.
+    (New columns get theirs in ADD COLUMN; dropped columns take theirs along.)"""
+    if not db_columns:
+        return  # new table: the constraints are part of CREATE TABLE
+    for column, fk in model_fks.items():
+        if column in db_columns and (column not in db_fks or not db_fks[column].same_target(fk)):
+            warnings.warn(
+                f"{table}.{column}: SQLite cannot add or change the foreign key of an existing column "
+                "without rebuilding the table; the migration does not include it.",
+                MigrationWarning, stacklevel=3,
+            )
+    for column in db_fks:
+        if column not in model_fks and column in model_columns:
+            warnings.warn(
+                f"{table}.{column}: SQLite cannot remove the foreign key of an existing column "
+                "without rebuilding the table; the migration does not include it.",
+                MigrationWarning, stacklevel=3,
+            )
+
+
 class MigrationDiff:
     @staticmethod
     async def generate_diff(models: List[Type[Model]]) -> Tuple[List[str], List[str]]:
+        """``(upgrade, downgrade)`` SQL bringing the database to ``models``.
+
+        Order: foreign keys that go away are dropped first, then tables and
+        columns change, then new foreign keys are added (on PostgreSQL and
+        MySQL; SQLite declares them in the column definitions). The downgrade
+        undoes this in reverse.
+        """
         engine = get_engine()
         dialect = engine.dialect
-        upgrade_all: List[str] = []
-        downgrade_all: List[str] = []
+        fk_drops_up: List[str] = []
+        tables_up: List[str] = []
+        fk_adds_up: List[str] = []
+        fk_drops_down: List[str] = []  # undo fk_adds_up
+        tables_down: List[str] = []
+        fk_restores_down: List[str] = []  # undo fk_drops_up
 
-        for model_cls in models:
+        for model_cls in parents_first(list(models)):
             model_schema = SchemaExtractor.extract_from_model(model_cls, dialect)
             table_name = model_schema["table_name"]
             db_schema = await SchemaExtractor.extract_from_db(table_name)
+            db_columns = db_schema["columns"]
 
             if HAS_RUST_DIFF:
                 up, down = RustSchemaDiffEngine().diff_table(
-                    table_name, model_schema["fields"], db_schema["columns"], dialect
+                    table_name, model_schema["fields"], db_columns, dialect
                 )
             else:
-                up, down = diff_table(table_name, model_schema["fields"], db_schema["columns"])
-            upgrade_all.extend(up)
+                up, down = diff_table(table_name, model_schema["fields"], db_columns)
+            tables_up.extend(up)
             # Undo later models first (e.g. drop child tables before parents).
-            downgrade_all[:0] = down
+            tables_down[:0] = down
 
-        return upgrade_all, downgrade_all
+            model_fks = model_foreign_keys(model_cls)
+            db_fks = await SchemaExtractor.extract_foreign_keys(table_name) if db_columns else {}
+            if dialect == "sqlite":
+                _sqlite_foreign_key_warnings(table_name, model_fks, db_fks, model_schema["fields"], db_columns)
+                continue
+            for column, fk in model_fks.items():
+                existing = db_fks.get(column)
+                if existing is not None and existing.same_target(fk):
+                    continue
+                if existing is not None:
+                    fk_drops_up.append(_drop_constraint(table_name, existing, dialect))
+                    fk_restores_down.append(_add_constraint(table_name, existing))
+                fk_adds_up.append(_add_constraint(table_name, fk))
+                fk_drops_down.insert(0, _drop_constraint(table_name, fk, dialect))
+            for column, existing in db_fks.items():
+                if column not in model_fks:
+                    fk_drops_up.append(_drop_constraint(table_name, existing, dialect))
+                    fk_restores_down.append(_add_constraint(table_name, existing))
+
+        return fk_drops_up + tables_up + fk_adds_up, fk_drops_down + tables_down + fk_restores_down

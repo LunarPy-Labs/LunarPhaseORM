@@ -41,6 +41,19 @@ class Profile(Model):
     bio = StringField()
 ```
 
+With `ForeignKeyField` columns, the database also enforces the reference and `foreign_key=` can be left out:
+
+```python
+class Post(Model):
+    author_id = ForeignKeyField(Author, on_delete="CASCADE", nullable=False)
+    author = BelongsTo(Author)        # finds author_id
+
+class Author(Model):
+    posts = HasMany(lambda: Post)     # finds Post.author_id
+```
+
+Deleting an author then deletes their posts in the database (`ON DELETE CASCADE`). See [Foreign Keys](models-and-fields.md#foreign-keys-foreignkeyfield).
+
 ---
 
 ## 2. Relationship Access Syntax

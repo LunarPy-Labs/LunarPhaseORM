@@ -185,3 +185,79 @@ class JSONField(FieldDescriptor):
             except ValueError:
                 return value
         return value
+
+
+#: ``on_delete`` actions accepted by ForeignKeyField (same meaning on SQLite,
+#: PostgreSQL and MySQL; SET DEFAULT is left out because InnoDB rejects it).
+ON_DELETE_ACTIONS = ("CASCADE", "SET NULL", "RESTRICT", "NO ACTION")
+
+
+class ForeignKeyField(FieldDescriptor):
+    """A column holding another model's primary key, backed by a FOREIGN KEY constraint.
+
+    ::
+
+        class Post(Model):
+            author_id = ForeignKeyField(lambda: Author, on_delete="CASCADE", nullable=False)
+
+    Migrations create the constraint, so the database rejects rows pointing
+    at a missing parent and applies ``on_delete`` when the parent is deleted:
+
+    * ``"RESTRICT"`` (default): deleting a referenced parent fails;
+    * ``"CASCADE"``: the child rows are deleted too;
+    * ``"SET NULL"``: the column is set to NULL (needs ``nullable=True``);
+    * ``"NO ACTION"``: like RESTRICT, checked at the end of the statement.
+
+    The column type follows the target's primary key. ``target`` is a model
+    class or a callable returning one (for models defined later). Relations
+    (``BelongsTo`` / ``HasMany`` / ``HasOne``) find this column automatically
+    when ``foreign_key=`` is omitted.
+    """
+
+    _snapshot_by_ref = True
+
+    def __init__(
+        self,
+        target: Any,
+        *,
+        on_delete: str = "RESTRICT",
+        nullable: bool = True,
+        default: Any = None,
+        name: Optional[str] = None,
+    ):
+        action = " ".join(on_delete.upper().replace("_", " ").split()) if isinstance(on_delete, str) else None
+        if action not in ON_DELETE_ACTIONS:
+            raise ValueError(f"on_delete must be one of {', '.join(ON_DELETE_ACTIONS)}, got {on_delete!r}")
+        if action == "SET NULL" and not nullable:
+            raise ValueError("on_delete='SET NULL' needs nullable=True")
+        super().__init__(name=name, primary_key=False, nullable=nullable, default=default, data_type="INTEGER")
+        self._target = target
+        self.on_delete = action
+
+    @property
+    def target_model(self) -> Any:
+        target = self._target
+        if not isinstance(target, type) and callable(target):
+            target = target()
+        if not isinstance(getattr(target, "_fields", None), dict):
+            raise TypeError(f"ForeignKeyField target must be a model class, got {target!r}")
+        return target
+
+    @property
+    def target_field(self) -> FieldDescriptor:
+        """The referenced primary key field."""
+        target = self.target_model
+        return target._fields[target._primary_key_name]
+
+    @property
+    def target_table(self) -> str:
+        return self.target_model.__tablename__
+
+    @property
+    def target_column(self) -> str:
+        return self.target_model._primary_key_name
+
+    def db_type(self, dialect: str = "sqlite") -> str:
+        # Same type as the referenced key (INTEGER for PrimaryKeyField, whose
+        # SERIAL / AUTO_INCREMENT forms are integers too).
+        return self.target_field.db_type(dialect)

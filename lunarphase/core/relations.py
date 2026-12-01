@@ -4,6 +4,7 @@ import asyncio
 import weakref
 from typing import Any, Awaitable, Dict, Hashable, Iterable, List, Optional, Tuple, Type
 
+from lunarphase.core.fields import ForeignKeyField
 from lunarphase.core.uow import current_unit_of_work
 from lunarphase.db.engine import _peek_engine
 from lunarphase.query.batcher import DeferredAutoBatcher
@@ -53,6 +54,20 @@ def attach_siblings(instances: List[Any], dedupe: bool = False) -> None:
         inst.__dict__["_sibling_group"] = group
 
 
+def _foreign_key_to(model: Type[Any], target: Type[Any], relation: str) -> Optional[str]:
+    """The ``ForeignKeyField`` of ``model`` that references ``target``, if exactly one."""
+    names = [
+        name for name, field in getattr(model, "_fields", {}).items()
+        if isinstance(field, ForeignKeyField) and field.target_model is target
+    ]
+    if len(names) > 1:
+        raise ValueError(
+            f"{relation}: {model.__name__} has several foreign keys to {target.__name__} "
+            f"({', '.join(names)}); pass foreign_key= to choose one"
+        )
+    return names[0] if names else None
+
+
 class RelationDescriptor:
     """Base for relation descriptors.
 
@@ -72,6 +87,17 @@ class RelationDescriptor:
         self.name = ""
         self.owner_class = None
         self._batchers: Dict[str, DeferredAutoBatcher] = {}
+        self._fk_by_owner: Dict[Any, str] = {}  # foreign key column, resolved on first use
+
+    def _resolve_fk(self, owner: Type[Any], child: Type[Any], parent: Type[Any]) -> str:
+        """``foreign_key``, else the ForeignKeyField of ``child`` pointing at
+        ``parent``, else ``<parent>_id``."""
+        fk = self._fk_by_owner.get(owner)
+        if fk is None:
+            relation = f"{owner.__name__}.{self.name}"
+            fk = self.foreign_key or _foreign_key_to(child, parent, relation) or f"{parent.__name__.lower()}_id"
+            self._fk_by_owner[owner] = fk
+        return fk
 
     def __set_name__(self, owner, name: str):
         self.name = name
@@ -159,7 +185,7 @@ class RelationDescriptor:
 
 class HasMany(RelationDescriptor):
     def _fk(self, owner: Type[Any]) -> str:
-        return self.foreign_key or f"{owner.__name__.lower()}_id"
+        return self._resolve_fk(owner, self.target_model, owner)
 
     def _empty(self) -> Any:
         return []
@@ -188,7 +214,7 @@ class HasMany(RelationDescriptor):
 
 class HasOne(RelationDescriptor):
     def _fk(self, owner: Type[Any]) -> str:
-        return self.foreign_key or f"{owner.__name__.lower()}_id"
+        return self._resolve_fk(owner, self.target_model, owner)
 
     async def _fetch(self, lookup_column: str, keys: List[Any]) -> Dict[Any, Any]:
         grouped = await self._fetch_grouped(lookup_column, keys)
@@ -214,8 +240,9 @@ class HasOne(RelationDescriptor):
 
 
 class BelongsTo(RelationDescriptor):
-    def _fk(self) -> str:
-        return self.foreign_key or f"{self.target_model.__name__.lower()}_id"
+    def _fk(self, owner: Optional[Type[Any]] = None) -> str:
+        owner = owner or self.owner_class
+        return self._resolve_fk(owner, owner, self.target_model)
 
     async def _fetch(self, lookup_column: str, keys: List[Any]) -> Dict[Any, Any]:
         grouped = await self._fetch_grouped(lookup_column, keys)
@@ -224,7 +251,7 @@ class BelongsTo(RelationDescriptor):
     def __get__(self, instance, owner):
         if instance is None:
             return self
-        fk_val = getattr(instance, self._fk(), None)
+        fk_val = getattr(instance, self._fk(owner), None)
         if fk_val is None:
             return _resolved(None)
         hit, value = self._cache_get(instance, fk_val)
@@ -235,7 +262,7 @@ class BelongsTo(RelationDescriptor):
     async def eager_load(self, instances: List[Any]):
         if not instances:
             return
-        fk = self._fk()
+        fk = self._fk(type(instances[0]))
         await self._eager_load_by(
             instances, lambda inst: getattr(inst, fk, None), self.target_model._primary_key_name
         )
