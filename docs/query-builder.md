@@ -65,14 +65,23 @@ users = await User.where(User.email.is_null()).all()
 
 An empty `IN` list matches nothing (it compiles to `1 = 0`, which is valid on every dialect).
 
-### `.order_by(field: str, direction: str = "asc")`
+### `.order_by(field, direction: str = "asc", nulls: str | None = None)`
 
-Sorts results by field in `"asc"` or `"desc"` direction:
+Sorts results by a column, aggregate, JSON path or expression in `"asc"` or `"desc"` direction:
 
 ```python
 # ORDER BY age DESC, name ASC
 users = await User.where(User.age >= 18).order_by("age", "desc").order_by("name", "asc").all()
+
+# Expressions: case-insensitive name order, a computed value
+users = await User.query().order_by(User.name.lower()).all()
+items = await Item.query().order_by(Item.price / Item.weight, "desc").all()
+
+# NULLs first or last, the same on every database
+users = await User.query().order_by("last_login", "desc", nulls="last").all()
 ```
+
+Without `nulls`, each database uses its own rule: SQLite and MySQL put NULLs first in ascending order, PostgreSQL puts them last. See [Database Differences](database-differences.md).
 
 ### `.limit(count: int)` & `.offset(count: int)`
 
@@ -161,6 +170,23 @@ users = await User.where(role="admin").or_where(vip=True).all()
 
 More operators: `not_in([...])`, `not_like("...")`, `between(low, high)`, column-to-column comparisons (`Order.shipped_at > Order.created_at`) and arithmetic (`Order.total * 2 > 100`).
 
+### Text matching and case
+
+```python
+User.name.like("ad%")                        # the database's own case rules
+User.name.ilike("ad%")                       # case-insensitive on every database
+User.name.like("Ad%", case_sensitive=True)   # case-sensitive on every database
+User.name.not_ilike("%test%")
+User.email.lower() == "ada@example.com"      # case-insensitive equality
+User.code.upper().in_(["AB", "CD"])
+```
+
+`like()` / `not_like()` without `case_sensitive` follow the database: case-insensitive on SQLite (ASCII letters) and on MySQL's default collations, case-sensitive on PostgreSQL. `ilike()` and `case_sensitive=True/False` give the same result everywhere, and `\` escapes `%` or `_` in them on every database (`ilike("100\\%")`). Compare `lower()` with a lowercase value.
+
+### Arithmetic
+
+`+`, `-`, `*` and `/` work on columns, values and other expressions. `/` is true division on every database (`7 / 2` is `3.5`, as in Python), and dividing by zero gives `NULL` instead of an error.
+
 ---
 
 ## 6. Aggregates & Grouping
@@ -187,7 +213,19 @@ rows = await (
 cities = await User.query().select("city").distinct().values()
 ```
 
-Aggregates are selected as `FUNC(column) AS alias`, so result keys are identical on every database. The default alias is `func_column` (`sum_total`; `count` for `Count()`), override it with `.as_("name")`. `Count(column, distinct=True)` counts distinct values. With `group_by()` or `distinct()`, `.count()` counts result rows (groups), not table rows. Postgres and MySQL return `Decimal` for some `SUM` / `AVG` results.
+Aggregates are selected as `FUNC(column) AS alias`, so result keys are identical on every database. The default alias is `func_column` (`sum_total`; `count` for `Count()`), override it with `.as_("name")`. `Count(column, distinct=True)` counts distinct values. With `group_by()` or `distinct()`, `.count()` counts result rows (groups), not table rows.
+
+Results have the same Python type on every database, in `values()` and in `sum()` / `avg()` / `min()` / `max()`:
+
+| Aggregate | Result |
+|---|---|
+| `Count()` | `int` |
+| `Avg(column)` | `float`, full precision (MySQL would otherwise round to 4 decimals) |
+| `Sum(column)` | `int` over integer columns, `float` over float columns |
+| `Min` / `Max` | the column's type (`datetime`, `bool`, ...) |
+| `Sum` / `Min` / `Max` over a JSON path | `int` for whole numbers, else `float` |
+
+`values()` converts model columns the same way instances do: `DateTimeField` values are `datetime` (not text on SQLite), `BooleanField` values are `bool` (not `0` / `1`), `JSONField` values are decoded.
 
 ---
 
@@ -197,7 +235,7 @@ Aggregates are selected as `FUNC(column) AS alias`, so result keys are identical
 # Multi-row INSERT in one transaction; accepts instances or dicts
 users = await User.bulk_create([{"name": "Ada"}, {"name": "Bob"}], batch_size=500)
 
-# UPDATE ... WHERE ...; returns the number of affected rows
+# UPDATE ... WHERE ...; returns the number of matching rows
 await Post.where(Post.author_id == 7).update(published=True)
 await Post.where(Post.id == 1).update(views=Post.views + 1)   # atomic increment
 
@@ -309,5 +347,6 @@ rows = await (
 - Comparisons respect JSON types on every database: numbers compare as numbers (`120.5 > 25`), strings as strings, `True` matches JSON `true`.
 - A JSON `null` behaves exactly like SQL `NULL` (and like a missing key) on every database. Comparisons with it are unknown, it groups with missing keys, and it sorts where the database puts NULLs.
 - Path keys may contain letters, digits, `_` and `-`; array indexes are non-negative integers.
-- Compiles to `json_extract` (SQLite), `jsonb #>` (PostgreSQL) and `JSON_EXTRACT` (MySQL). On PostgreSQL, `Sum` / `Avg` / `Min` / `Max` over a JSON path aggregate numeric values only.
+- `like()` matches the value's text. Plain `like()` is case-insensitive on SQLite but case-sensitive on PostgreSQL and MySQL (JSON text uses a binary collation there); use `ilike()` or `case_sensitive=` for one rule everywhere. `lower()` / `upper()` also apply to the text.
+- Compiles to `json_extract` (SQLite), `jsonb #>` (PostgreSQL) and `JSON_EXTRACT` (MySQL). `Sum` / `Avg` / `Min` / `Max` over a JSON path aggregate numbers (PostgreSQL rejects other values).
 

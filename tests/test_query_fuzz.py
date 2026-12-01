@@ -5,16 +5,22 @@ SQL semantics; any difference points at a compilation bug (parentheses,
 precedence, NULL handling, parameter order, dialect quirks). Four families:
 
 * WHERE: AND / OR / NOT trees over int, float, text, datetime, boolean and
-  JSON-path values (IN, BETWEEN, LIKE, NULL checks, column comparisons,
-  arithmetic, keyword conditions, or_where), using three-valued logic.
-* ORDER BY + LIMIT / OFFSET, with each dialect's NULL placement.
-* GROUP BY + HAVING with COUNT / SUM / MIN / MAX / AVG, incl. JSON keys.
+  JSON-path values (IN, BETWEEN, LIKE / ILIKE, NULL checks, column
+  comparisons, arithmetic incl. division by zero, lower() / upper(), keyword
+  conditions, or_where), using three-valued logic.
+* ORDER BY (columns and expressions, nulls="first"/"last") + LIMIT / OFFSET.
+* GROUP BY + HAVING with COUNT / SUM / MIN / MAX / AVG, incl. JSON keys,
+  checking result types as well as values.
 * UNION / UNION ALL / INTERSECT / EXCEPT, with limited members and
   ordered / limited results.
+* values() / sum() / avg() / min() / max() return the same Python types
+  everywhere.
 
 Runs on SQLite, plus MySQL / PostgreSQL when LUNARPHASE_TEST_*_URL is set.
-Strings are lowercase ASCII so collation differences between databases
-(case sensitivity, accent rules) do not affect the outcome.
+Column ``s`` holds lowercase ASCII words, so it sorts and compares alike
+everywhere; ``t`` mixes upper and lower case, and the model encodes each
+database's own case rules for ``==`` and plain ``like()``, while ``ilike()``,
+``like(case_sensitive=...)`` and ``lower()`` / ``upper()`` must agree.
 """
 import functools
 import math
@@ -23,7 +29,6 @@ import os
 import random
 import re
 from datetime import datetime
-from decimal import Decimal
 
 import pytest
 import pytest_asyncio
@@ -55,6 +60,7 @@ class FzRow(Model):
     a = IntegerField()
     b = IntegerField()
     s = StringField()
+    t = StringField()
     f = FloatField()
     d = DateTimeField()
     flag = BooleanField()
@@ -70,6 +76,11 @@ ENGINES = [pytest.param("sqlite:///:memory:", id="sqlite")] + [
 INTS_A = [-3, -2, -1, 0, 1, 2, 3]
 INTS_B = [-2, 0, 1, 2, 4]
 WORDS = ["apple", "banana", "cherry", "date", "fig", "grape", "kiwi", "lemon"]
+T_WORDS = ["Apple", "apple", "APPLE", "bAnAnA", "Banana", "Cherry", "KIWI", "kiwi", "Snake_Case", "snakeXcase"]
+# LIKE patterns without backslashes (plain like() escapes differ: none on SQLite)
+# and with backslash escapes (ilike() / like(case_sensitive=...) only).
+PLAIN_PATTERNS = ["a%", "A%", "%an%", "%AN%", "_i%", "%e", "%E", "k_wi", "K_WI", "%", "snake_case", "SNAKE%", "%x%"]
+ESCAPED_PATTERNS = ["snake\\_case", "SNAKE\\_%", "%\\%%", "%\\_%", "\\a%"]
 FLOATS = [-1.5, -0.25, 0.0, 0.5, 1.25, 2.0]  # exactly representable
 DATES = [datetime(2025, 12, 31, 23, 59, 59), datetime(2026, 1, 1, 8), datetime(2026, 1, 1, 12),
          datetime(2026, 1, 2, 8), datetime(2026, 2, 1, 0)]
@@ -87,10 +98,13 @@ def make_rows(rng):
             meta["n"] = None  # explicit JSON null
         if rng.random() < 0.75:
             meta["tag"] = rng.choice(WORDS[:4])
+        if rng.random() < 0.6:
+            meta["t"] = rng.choice(T_WORDS)
         rows.append({
             "a": rng.choice([None] + INTS_A),
             "b": rng.choice([None] + INTS_B),
             "s": rng.choice([None] + WORDS),
+            "t": rng.choice([None] + T_WORDS),
             "f": rng.choice([None] + FLOATS),
             "d": rng.choice([None] + DATES),
             "flag": rng.choice([None, True, False]),
@@ -105,11 +119,13 @@ COLUMNS = {
     "a": (lambda: FzRow.a, lambda r: r["a"]),
     "b": (lambda: FzRow.b, lambda r: r["b"]),
     "s": (lambda: FzRow.s, lambda r: r["s"]),
+    "t": (lambda: FzRow.t, lambda r: r["t"]),
     "f": (lambda: FzRow.f, lambda r: r["f"]),
     "d": (lambda: FzRow.d, lambda r: r["d"]),
     "flag": (lambda: FzRow.flag, lambda r: r["flag"]),
     "meta_n": (lambda: FzRow.meta["n"], lambda r: r["meta"].get("n")),
     "meta_tag": (lambda: FzRow.meta["tag"], lambda r: r["meta"].get("tag")),
+    "meta_t": (lambda: FzRow.meta["t"], lambda r: r["meta"].get("t")),
 }
 DOMAINS = {"a": INTS_A, "b": INTS_B, "s": WORDS, "f": FLOATS, "d": DATES, "meta_n": [-2, -1, 0, 1, 2],
            "meta_tag": WORDS[:4]}
@@ -131,9 +147,33 @@ def _or(values):
     return None if any(v is None for v in values) else False
 
 
-def _like(value, pattern):
-    regex = "^" + "".join(".*" if c == "%" else "." if c == "_" else re.escape(c) for c in pattern) + "$"
-    return re.match(regex, value, re.DOTALL) is not None
+def _like(value, pattern, ci=False, escapes=False):
+    parts, i = [], 0
+    while i < len(pattern):
+        c = pattern[i]
+        if escapes and c == "\\":
+            i += 1
+            parts.append(re.escape(pattern[i]))
+        else:
+            parts.append(".*" if c == "%" else "." if c == "_" else re.escape(c))
+        i += 1
+    return re.fullmatch("".join(parts), value, re.DOTALL | (re.IGNORECASE if ci else 0)) is not None
+
+
+def _div(x, y):
+    return None if x is None or y is None or y == 0 else x / y
+
+
+def case_rules(dialect, name):
+    """(plain LIKE ignores case, == ignores case) for column ``t`` or JSON ``meta_t``.
+
+    SQLite's LIKE ignores ASCII case, MySQL's default collation ignores case
+    for LIKE and =, PostgreSQL respects case. JSON values are compared as
+    JSON (case-sensitive) and MySQL's JSON text uses a binary collation.
+    """
+    if name == "t":
+        return dialect in ("sqlite", "mysql"), dialect == "mysql"
+    return dialect == "sqlite", False
 
 
 def _apply_op(expr, op, value):
@@ -144,15 +184,94 @@ def _apply_op(expr, op, value):
 class Gen:
     """Builds random conditions together with their Python predicates."""
 
-    def __init__(self, rng):
+    def __init__(self, rng, dialect):
         self.rng = rng
+        self.dialect = dialect
+
+    def text_leaf(self):
+        """Case-sensitivity rules: plain like() / == per dialect, ilike() etc. everywhere alike."""
+        r = self.rng
+        name = r.choice(["t", "meta_t"])
+        expr, get = COLUMNS[name]
+        like_ci, eq_ci = case_rules(self.dialect, name)
+        negate = r.random() < 0.3
+        variant = r.choice(["like", "like_cs", "ilike", "eq", "in", "lower_eq", "upper_eq", "lower_in",
+                            "lower_like", "lower_cmp"])
+        if variant == "like":
+            pattern = r.choice(PLAIN_PATTERNS)
+            cond = expr().not_like(pattern) if negate else expr().like(pattern)
+            match = (lambda v: _like(v, pattern, ci=like_ci))
+        elif variant in ("like_cs", "ilike"):
+            pattern = r.choice(PLAIN_PATTERNS + ESCAPED_PATTERNS)
+            cs = variant == "like_cs"
+            if cs or r.random() < 0.5:
+                cond = (expr().not_like(pattern, case_sensitive=cs) if negate
+                        else expr().like(pattern, case_sensitive=cs))
+            else:
+                cond = expr().not_ilike(pattern) if negate else expr().ilike(pattern)
+            match = (lambda v: _like(v, pattern, ci=not cs, escapes=True))
+        elif variant == "eq":
+            word = r.choice(T_WORDS)
+            cond = (expr() != word) if negate else (expr() == word)
+            match = (lambda v: (v.lower() == word.lower()) if eq_ci else v == word)
+        elif variant == "in":
+            words = r.sample(T_WORDS, r.randint(0, 3))
+            cond = expr().not_in(words) if negate else expr().in_(words)
+            if not words:
+                return cond, (lambda row: negate)
+            match = (lambda v: any((v.lower() == w.lower()) if eq_ci else v == w for w in words))
+        elif variant in ("lower_eq", "upper_eq"):
+            fold = str.lower if variant == "lower_eq" else str.upper
+            word = fold(r.choice(T_WORDS))
+            folded = expr().lower() if variant == "lower_eq" else expr().upper()
+            cond = (folded != word) if negate else (folded == word)
+            match = (lambda v: fold(v) == word)
+        elif variant == "lower_in":
+            words = [w.lower() for w in r.sample(T_WORDS, r.randint(1, 3))]
+            cond = expr().lower().not_in(words) if negate else expr().lower().in_(words)
+            match = (lambda v: v.lower() in words)
+        elif variant == "lower_like":
+            pattern = r.choice(PLAIN_PATTERNS).lower()
+            cond = expr().lower().not_like(pattern) if negate else expr().lower().like(pattern)
+            match = (lambda v: _like(v.lower(), pattern))
+        else:  # lower_cmp: lowercase ASCII words sort alike under every collation used here
+            word, op = r.choice(T_WORDS).lower(), r.choice(["<", "<=", ">", ">="])
+            negate = False
+            cond = _apply_op(expr().lower(), op, word)
+            match = (lambda v: _CMP[op](v.lower(), word))
+        return cond, (lambda row: None if get(row) is None else (match(get(row)) != negate))
+
+    def div_leaf(self):
+        """True division everywhere; dividing by zero (column or literal) is NULL."""
+        r = self.rng
+        variant = r.choice(["cols", "lit", "rlit", "float"])
+        if variant == "cols":
+            expr, value = FzRow.a / FzRow.b, (lambda row: _div(row["a"], row["b"]))
+        elif variant == "lit":
+            k = r.choice([2, 4, -2, 0])
+            expr, value = FzRow.a / k, (lambda row: _div(row["a"], k))
+        elif variant == "rlit":
+            k = r.choice([3, -1, 0])
+            expr, value = k / FzRow.b, (lambda row: _div(k, row["b"]))
+        else:
+            expr, value = FzRow.f / FzRow.b, (lambda row: _div(row["f"], row["b"]))
+        op, threshold = r.choice(list(_CMP)), r.choice([-1.5, -0.5, 0, 0.5, 0.75, 1, 1.5])
+
+        def pred(row):
+            v = value(row)
+            return None if v is None else _CMP[op](v, threshold)
+        return _apply_op(expr, op, threshold), pred
 
     def leaf(self, allow_keywords=False):
         r = self.rng
-        kinds = ["cmp", "cmp", "cmp", "null", "in", "between", "like", "flag", "col", "arith"]
+        kinds = ["cmp", "cmp", "cmp", "null", "in", "between", "like", "flag", "col", "arith", "text", "text", "div"]
         if allow_keywords:
             kinds.append("kw")
         kind = r.choice(kinds)
+        if kind == "text":
+            return self.text_leaf()
+        if kind == "div":
+            return self.div_leaf()
         if kind == "cmp":
             name = r.choice(["a", "b", "f", "d", "s", "meta_n", "meta_tag"])
             expr, get = COLUMNS[name]
@@ -264,7 +383,7 @@ def nulls_first(dialect):
 
 @pytest.mark.asyncio
 async def test_where_matches_sql_semantics(data):
-    gen = Gen(random.Random(42))
+    gen = Gen(random.Random(42), get_engine().dialect)
     for case in range(300):
         query, keep = gen.filtered()
         expected = sorted(row["id"] for row in data if keep(row))
@@ -276,37 +395,46 @@ async def test_where_matches_sql_semantics(data):
 
 # --- 2. ORDER BY + LIMIT / OFFSET -------------------------------------------------
 
-def _order_key(dialect, getters_and_directions):
-    first = nulls_first(dialect)
-
+def _order_key(dialect, spec):
+    """Sort key for [(getter, descending, nulls)], nulls None meaning the dialect's default."""
     def compare(x, y):
-        for get, descending in getters_and_directions:
+        for get, descending, nulls in spec:
             vx, vy = get(x), get(y)
             if vx == vy or (vx is None and vy is None):
                 continue
             if vx is None or vy is None:
-                result = -1 if (vx is None) == first else 1  # NULL placement for ascending order
-            else:
-                result = -1 if vx < vy else 1
+                first = (nulls_first(dialect) != descending) if nulls is None else nulls == "first"
+                return -1 if (vx is None) == first else 1
+            result = -1 if vx < vy else 1
             return -result if descending else result
         return 0
     return functools.cmp_to_key(compare)
 
 
+# name -> (order_by argument, python getter)
+ORDER_KEYS = {
+    **{name: ((lambda n=name: n), COLUMNS[name][1]) for name in ("a", "b", "s", "f", "d", "flag")},
+    "meta_n": COLUMNS["meta_n"],
+    "t_lower": (lambda: FzRow.t.lower(), lambda r: None if r["t"] is None else r["t"].lower()),
+    "a_div_b": (lambda: FzRow.a / FzRow.b, lambda r: _div(r["a"], r["b"])),
+}
+
+
 @pytest.mark.asyncio
 async def test_order_limit_offset_match(data):
     dialect = get_engine().dialect
-    gen = Gen(random.Random(7))
-    for case in range(150):
+    gen = Gen(random.Random(7), dialect)
+    for case in range(200):
         query, keep = gen.filtered()
         spec = []
-        for name in gen.rng.sample(["a", "b", "s", "f", "d", "flag", "meta_n"], gen.rng.randint(1, 2)):
+        for name in gen.rng.sample(list(ORDER_KEYS), gen.rng.randint(1, 2)):
             descending = gen.rng.random() < 0.5
-            expr, get = COLUMNS[name]
-            query = query.order_by(expr() if name == "meta_n" else name, "desc" if descending else "asc")
-            spec.append((get, descending))
+            nulls = gen.rng.choice([None, None, "first", "last"])
+            item, get = ORDER_KEYS[name]
+            query = query.order_by(item(), "desc" if descending else "asc", nulls=nulls)
+            spec.append((get, descending, nulls))
         query = query.order_by("id")
-        spec.append((lambda r: r["id"], False))
+        spec.append((lambda r: r["id"], False, None))
         limit = gen.rng.choice([None, 0, 1, 5, 20])
         offset = gen.rng.choice([None, 0, 3, 50])
         if limit is not None:
@@ -324,33 +452,40 @@ async def test_order_limit_offset_match(data):
 
 # --- 3. GROUP BY + HAVING ---------------------------------------------------------
 
-def _num(value):
-    if value is None:
-        return None
-    if isinstance(value, (bool,)):
-        return int(value)
-    return float(value) if isinstance(value, (Decimal, float)) else value
+KEY_TYPES = {"a": int, "s": str, "flag": bool, "meta_tag": str}
+AGG_TYPES = {"cnt": int, "cnt_b": int, "sum_b": int, "min_b": int, "max_b": int, "avg_b": float,
+             "sum_f": float, "min_d": datetime, "max_n": int, "sum_n": int, "avg_n": float}
 
 
 def _aggregate(rows):
     bs = [r["b"] for r in rows if r["b"] is not None]
+    fs = [r["f"] for r in rows if r["f"] is not None]
+    ds = [r["d"] for r in rows if r["d"] is not None]
+    ns = [r["meta"]["n"] for r in rows if r["meta"].get("n") is not None]
     return {
         "cnt": len(rows), "cnt_b": len(bs),
         "sum_b": sum(bs) if bs else None, "min_b": min(bs) if bs else None,
         "max_b": max(bs) if bs else None, "avg_b": (sum(bs) / len(bs)) if bs else None,
+        "sum_f": sum(fs) if fs else None, "min_d": min(ds) if ds else None,
+        "max_n": max(ns) if ns else None, "sum_n": sum(ns) if ns else None,
+        "avg_n": (sum(ns) / len(ns)) if ns else None,
     }
 
 
-def _same(x, y):
-    if x is None or y is None:
-        return x is None and y is None
-    # MySQL rounds AVG to div_precision_increment (4) decimal places.
-    return math.isclose(float(x), float(y), rel_tol=1e-9, abs_tol=1e-4)
+def _same(got, expected):
+    """Same value and the same Python type (no Decimal, no 0/1 for booleans)."""
+    if got is None or expected is None:
+        return got is None and expected is None
+    if type(got) is not type(expected):
+        return False
+    if isinstance(expected, float):
+        return math.isclose(got, expected, rel_tol=1e-12, abs_tol=0.0)
+    return got == expected
 
 
 @pytest.mark.asyncio
 async def test_group_by_having_match(data):
-    gen = Gen(random.Random(99))
+    gen = Gen(random.Random(99), get_engine().dialect)
     for case in range(150):
         query, keep = gen.filtered()
         key_name = gen.rng.choice(["a", "s", "flag", "meta_tag"])
@@ -359,16 +494,24 @@ async def test_group_by_having_match(data):
         query = query.group_by(key_expr()).select(
             key_select, Count().as_("cnt"), Count(FzRow.b).as_("cnt_b"), Sum(FzRow.b).as_("sum_b"),
             Min(FzRow.b).as_("min_b"), Max(FzRow.b).as_("max_b"), Avg(FzRow.b).as_("avg_b"),
+            Sum(FzRow.f).as_("sum_f"), Min(FzRow.d).as_("min_d"), Max(FzRow.meta["n"]).as_("max_n"),
+            Sum(FzRow.meta["n"]).as_("sum_n"), Avg(FzRow.meta["n"]).as_("avg_n"),
         )
 
         having = None
         if gen.rng.random() < 0.7:
             threshold = gen.rng.randint(0, 4)
+            fraction = gen.rng.choice([0.5, 4 / 3, 1.5, 5 / 3])  # MySQL's plain AVG rounds 4/3 to 1.3333
             options = [
                 (Count() > threshold, lambda agg: agg["cnt"] > threshold),
                 (Sum(FzRow.b) >= threshold, lambda agg: None if agg["sum_b"] is None else agg["sum_b"] >= threshold),
                 (Max(FzRow.b) < threshold, lambda agg: None if agg["max_b"] is None else agg["max_b"] < threshold),
                 (Count(FzRow.b) == threshold, lambda agg: agg["cnt_b"] == threshold),
+                (Avg(FzRow.b) >= fraction, lambda agg: None if agg["avg_b"] is None else agg["avg_b"] >= fraction),
+                (Max(FzRow.meta["n"]) >= threshold - 2,
+                 lambda agg: None if agg["max_n"] is None else agg["max_n"] >= threshold - 2),
+                (Sum(FzRow.meta["n"]) < threshold - 2,
+                 lambda agg: None if agg["sum_n"] is None else agg["sum_n"] < threshold - 2),
             ]
             picked = gen.rng.sample(options, gen.rng.randint(1, 2))
             if len(picked) == 2 and gen.rng.random() < 0.5:
@@ -392,21 +535,22 @@ async def test_group_by_having_match(data):
         got = {}
         for row in await query.values():
             key = row["k"] if key_name == "meta_tag" else row[key_name]
-            if key_name == "flag" and key is not None:
-                key = bool(key)  # SQLite/MySQL return 0/1 from values()
-            got[key] = {name: _num(row[name]) for name in ("cnt", "cnt_b", "sum_b", "min_b", "max_b", "avg_b")}
+            assert key is None or type(key) is KEY_TYPES[key_name], f"group key {key!r}"
+            got[key] = {name: row[name] for name in AGG_TYPES}
 
         where = f"case {case}: {query._compile_sql()}"
         assert set(got) == set(expected), where
         for key, agg in expected.items():
-            assert all(_same(got[key][name], value) for name, value in agg.items()), f"{where} group {key!r}"
+            for name, value in agg.items():
+                assert _same(got[key][name], value), f"{where} group {key!r} {name}: {got[key][name]!r} != {value!r}"
 
 
 # --- 4. Set operations -------------------------------------------------------------
 
 @pytest.mark.asyncio
 async def test_set_operations_match(data):
-    gen = Gen(random.Random(2024))
+    dialect = get_engine().dialect
+    gen = Gen(random.Random(2024), dialect)
     by_id = {row["id"]: row for row in data}
     for case in range(150):
         members = []
@@ -436,8 +580,16 @@ async def test_set_operations_match(data):
         total = len(result)  # count() ignores ORDER BY / LIMIT / OFFSET, as for QueryBuilder
         ordered = gen.rng.random() < 0.5
         if ordered:
+            spec = []
+            if gen.rng.random() < 0.6:  # a nullable result column first, NULLs placed explicitly or not
+                name = gen.rng.choice(["a", "f", "s"])
+                descending = gen.rng.random() < 0.5
+                nulls = gen.rng.choice([None, "first", "last"])
+                compound = compound.order_by(name, "desc" if descending else "asc", nulls=nulls)
+                spec.append((lambda i, n=name: by_id[i][n], descending, nulls))
             compound = compound.order_by("id")
-            result = sorted(result)
+            spec.append((lambda i: i, False, None))
+            result = sorted(result, key=_order_key(dialect, spec))
             limit, offset = gen.rng.choice([None, 3, 10]), gen.rng.choice([None, 2])
             if limit is not None:
                 compound = compound.limit(limit)
@@ -450,3 +602,60 @@ async def test_set_operations_match(data):
         assert (got if ordered else sorted(got)) == (result if ordered else sorted(result)), where
         assert await compound.count() == total, f"{where} count"
         assert all(i in by_id for i in got)
+
+
+# --- 5. Result types ---------------------------------------------------------------
+
+ROW_KEYS = ("id", "a", "b", "s", "t", "f", "d", "flag", "meta")
+
+
+def _assert_row(got, expected, keys, where=""):
+    for key in keys:
+        assert _same(got[key], expected[key]), f"{where} {key}: {got[key]!r} != {expected[key]!r}"
+
+
+@pytest.mark.asyncio
+async def test_values_types_match(data):
+    by_id = {row["id"]: row for row in data}
+
+    rows = await FzRow.query().order_by("id").values()
+    assert [r["id"] for r in rows] == sorted(by_id)
+    for row in rows:
+        _assert_row(row, by_id[row["id"]], ROW_KEYS, "values()")
+
+    # Columns given as names, qualified names and fields; a JSON path.
+    rows = await FzRow.where(FzRow.flag.is_not_null()).order_by("id").values(
+        "id", FzRow.d, "fz_rows.flag", FzRow.meta, FzRow.meta["n"].as_("n"))
+    assert [r["id"] for r in rows] == sorted(i for i, r in by_id.items() if r["flag"] is not None)
+    for row in rows:
+        _assert_row(row, by_id[row["id"]], ("d", "flag", "meta"), "values(fields)")
+        assert _same(row["n"], by_id[row["id"]]["meta"].get("n"))
+
+    compound = FzRow.where(FzRow.a > 0).union_all(FzRow.where(FzRow.b > 0))
+    rows = await compound.values()
+    expected = [i for i, r in by_id.items() if r["a"] is not None and r["a"] > 0]
+    expected += [i for i, r in by_id.items() if r["b"] is not None and r["b"] > 0]
+    assert sorted(r["id"] for r in rows) == sorted(expected)
+    for row in rows:
+        _assert_row(row, by_id[row["id"]], ROW_KEYS, "compound values()")
+
+
+@pytest.mark.asyncio
+async def test_aggregate_shortcut_types_match(data):
+    agg = _aggregate(data)
+    q = FzRow.query()
+    assert _same(await q.count(), agg["cnt"])
+    assert _same(await q.sum(FzRow.b), agg["sum_b"])
+    assert _same(await q.sum("b"), agg["sum_b"])
+    assert _same(await q.avg(FzRow.b), agg["avg_b"])
+    assert _same(await q.min(FzRow.b), agg["min_b"])
+    assert _same(await q.sum(FzRow.f), agg["sum_f"])
+    assert _same(await q.min(FzRow.d), agg["min_d"])
+    assert _same(await q.max(FzRow.d), max(r["d"] for r in data if r["d"] is not None))
+    assert _same(await q.max(FzRow.meta["n"]), agg["max_n"])
+    assert _same(await q.min(FzRow.meta["n"]), min(r["meta"]["n"] for r in data if r["meta"].get("n") is not None))
+    assert _same(await q.sum(FzRow.meta["n"]), agg["sum_n"])
+    assert _same(await q.avg(FzRow.meta["n"]), agg["avg_n"])
+    empty = FzRow.where(FzRow.a == 999)
+    for func in (empty.sum, empty.avg, empty.min, empty.max):
+        assert await func(FzRow.b) is None

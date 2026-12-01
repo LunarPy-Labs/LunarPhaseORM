@@ -4,10 +4,12 @@ import json
 import math
 import operator
 import re
-from typing import TYPE_CHECKING, Any, Dict, Generic, List, Optional, Tuple, Type, TypeVar, Union
+from decimal import Decimal
+from typing import TYPE_CHECKING, Any, Callable, Dict, Generic, List, Optional, Tuple, Type, TypeVar, Union
 
 from lunarphase._rust import rust_attr
 from lunarphase.core.ast import (
+    LIKE_OPERATORS,
     Aggregate,
     Comparable,
     Arithmetic,
@@ -16,6 +18,7 @@ from lunarphase.core.ast import (
     BooleanOp,
     ColumnRef,
     Condition,
+    Func,
     JSONPath,
     Literal,
     NotOp,
@@ -23,7 +26,7 @@ from lunarphase.core.ast import (
     Subquery,
     as_operand,
 )
-from lunarphase.core.fields import FieldDescriptor
+from lunarphase.core.fields import FieldDescriptor, FloatField, IntegerField, PrimaryKeyField
 from lunarphase.core.relations import attach_siblings
 from lunarphase.core.uow import current_unit_of_work
 from lunarphase.db.engine import get_engine
@@ -45,13 +48,118 @@ _COLUMN_RE = re.compile(rf"^{_NAME}(?:\.{_NAME}){{0,2}}$")
 # same, plus * and table.*
 _SELECT_RE = re.compile(rf"^(?:{_NAME}\.){{0,2}}(?:{_NAME}|\*)$")
 _OPERATORS = {
-    "=", "!=", "<>", "<", "<=", ">", ">=", "IN", "NOT IN", "LIKE", "NOT LIKE", "IS", "IS NOT", "BETWEEN",
+    "=", "!=", "<>", "<", "<=", ">", ">=", "IN", "NOT IN", "IS", "IS NOT", "BETWEEN", *LIKE_OPERATORS,
 }
 _JOIN_TYPES = {"INNER", "LEFT", "LEFT OUTER", "RIGHT", "RIGHT OUTER", "FULL", "FULL OUTER", "CROSS"}
 # Largest LIMIT each dialect accepts, used when only OFFSET is given.
 _NO_LIMIT = {"sqlite": "-1", "mysql": "18446744073709551615"}
+# 8-byte float type, for true division and AVG.
+_FLOAT_TYPE = {"sqlite": "REAL", "postgres": "DOUBLE PRECISION", "mysql": "DOUBLE"}
+# SQLite GLOB metacharacters, matched literally inside [...].
+_GLOB_LITERAL = {"*": "[*]", "?": "[?]", "[": "[[]"}
 
 SelectItem = Union[str, Aggregate, JSONPath]
+OrderItem = Union[str, Aggregate, JSONPath, Func, Arithmetic]
+
+
+def _parse_order(direction: Any, nulls: Any) -> Tuple[str, Optional[str]]:
+    direction_sql = direction.upper() if isinstance(direction, str) else None
+    if direction_sql not in ("ASC", "DESC"):
+        raise ValueError(f"order_by direction must be 'asc' or 'desc', got {direction!r}")
+    nulls_sql = nulls.upper() if isinstance(nulls, str) else nulls
+    if nulls_sql not in (None, "FIRST", "LAST"):
+        raise ValueError(f"order_by nulls must be 'first', 'last' or None, got {nulls!r}")
+    return direction_sql, nulls_sql
+
+
+def _nulls_need_emulation(direction: str, nulls: Optional[str], dialect: str) -> bool:
+    # SQLite and MySQL sort NULL as the smallest value (first in ASC, last in
+    # DESC) and MySQL has no NULLS FIRST / LAST; PostgreSQL has it natively.
+    return nulls is not None and dialect != "postgres" and (nulls == "FIRST") != (direction == "ASC")
+
+
+def _order_terms(compile_item: Callable[[], str], direction: str, nulls: Optional[str], dialect: str) -> List[str]:
+    """``expr DIR``, placing NULLs first or last the same way on every database."""
+    if nulls is not None and dialect == "postgres":
+        return [f"{compile_item()} {direction} NULLS {nulls}"]
+    if not _nulls_need_emulation(direction, nulls, dialect):
+        return [f"{compile_item()} {direction}"]
+    # Compiled twice (not reused) so bound parameters appear twice, in text order.
+    null_key = f"({compile_item()} IS NULL) {'DESC' if nulls == 'FIRST' else 'ASC'}"
+    return [null_key, f"{compile_item()} {direction}"]
+
+
+def _check_like_pattern(pattern: Any, op: str) -> str:
+    if not isinstance(pattern, str):
+        raise TypeError(f"{op} expects a string pattern, got {pattern!r}")
+    i = 0
+    while i < len(pattern):
+        if pattern[i] == "\\":
+            if i + 1 == len(pattern):
+                raise ValueError(f"LIKE pattern must not end with an escape character: {pattern!r}")
+            i += 1
+        i += 1
+    return pattern
+
+
+def _like_to_glob(pattern: str) -> str:
+    """A LIKE pattern (``%``, ``_``, ``\\`` escapes) as a case-sensitive SQLite GLOB pattern."""
+    out = []
+    escaped = False
+    for char in pattern:
+        if escaped:
+            out.append(_GLOB_LITERAL.get(char, char))
+            escaped = False
+        elif char == "\\":
+            escaped = True
+        elif char == "%":
+            out.append("*")
+        elif char == "_":
+            out.append("?")
+        else:
+            out.append(_GLOB_LITERAL.get(char, char))
+    return "".join(out)
+
+
+# --- result conversion (values(), sum(), avg(), ...) --------------------------
+# Drivers return different Python types for the same SQL value (Decimal from
+# MySQL / PostgreSQL aggregates, 0/1 for booleans, text for SQLite datetimes),
+# so results are converted to one type per expression.
+
+def _to_int(value: Any) -> Any:
+    return int(value)
+
+
+def _to_float(value: Any) -> Any:
+    return float(value)
+
+
+def _decode_json(value: Any) -> Any:
+    if isinstance(value, (bytes, bytearray)):
+        value = value.decode()
+    if isinstance(value, str):
+        return json.loads(value)
+    return value
+
+
+def _json_number(value: Any) -> Any:
+    """An aggregate of JSON numbers: an int when it is a whole number, else a float.
+
+    JSON does not distinguish 2 from 2.0 and the databases do not agree on
+    the type of SUM / MIN / MAX over JSON values.
+    """
+    if isinstance(value, (bytes, bytearray, str)):
+        try:
+            value = _decode_json(value)
+        except ValueError:
+            return value
+    if isinstance(value, bool) or not isinstance(value, (int, float, Decimal)):
+        return value
+    if isinstance(value, int):
+        return value
+    if math.isfinite(value) and value == int(value):
+        return int(value)
+    return float(value)
 
 
 def _check_name(name: Any, pattern: "re.Pattern[str]", what: str) -> str:
@@ -113,6 +221,16 @@ def _sql_with(ctes: List["CTE"], ctx: _Ctx) -> str:
     return f"WITH {'RECURSIVE ' if recursive else ''}{', '.join(parts)} "
 
 
+def _convert_rows(rows: List[Dict[str, Any]], converters: Dict[str, Callable[[Any], Any]]) -> List[Dict[str, Any]]:
+    if converters:
+        for row in rows:
+            for key, convert in converters.items():
+                value = row.get(key)
+                if value is not None:
+                    row[key] = convert(value)
+    return rows
+
+
 class QueryBuilder(Generic[T]):
     """Fluent SELECT builder.
 
@@ -129,7 +247,7 @@ class QueryBuilder(Generic[T]):
         self._joins: List[Tuple[str, str, Union[str, Condition]]] = []  # (join_type, table, on)
         self._group_bys: List[SelectItem] = []
         self._having: Optional[Condition] = None
-        self._order_bys: List[Tuple[SelectItem, str]] = []  # (col, dir)
+        self._order_bys: List[Tuple[OrderItem, str, Optional[str]]] = []  # (col, dir, nulls)
         self._limit: Optional[int] = None
         self._offset: Optional[int] = None
         self._with_relations: List[str] = []
@@ -240,16 +358,20 @@ class QueryBuilder(Generic[T]):
         q._offset = _non_negative_int(count, "offset")
         return q
 
-    def order_by(self, field: Any, direction: str = "asc") -> "QueryBuilder[T]":
-        direction_sql = direction.upper() if isinstance(direction, str) else None
-        if direction_sql not in ("ASC", "DESC"):
-            raise ValueError(f"order_by direction must be 'asc' or 'desc', got {direction!r}")
+    def order_by(self, field: Any, direction: str = "asc", nulls: Optional[str] = None) -> "QueryBuilder[T]":
+        """Sort by a column, aggregate, JSON path or expression (``User.name.lower()``).
+
+        ``nulls="first"`` / ``"last"`` places NULLs the same way on every
+        database; by default each database uses its own rule (SQLite and
+        MySQL: first in ascending order, PostgreSQL: last).
+        """
+        direction_sql, nulls_sql = _parse_order(direction, nulls)
         q = self._clone()
-        if isinstance(field, (Aggregate, JSONPath)):
+        if isinstance(field, (Aggregate, JSONPath, Func, Arithmetic)):
             self._dry_compile(lambda ctx: q._sql_order_item(field, ctx))
-            q._order_bys.append((field, direction_sql))
+            q._order_bys.append((field, direction_sql, nulls_sql))
         else:
-            q._order_bys.append((_column_sql(field), direction_sql))
+            q._order_bys.append((_column_sql(field), direction_sql, nulls_sql))
         return q
 
     def join(self, target_model: Type[Any], on: Any, join_type: str = "INNER") -> "QueryBuilder[T]":
@@ -358,18 +480,31 @@ class QueryBuilder(Generic[T]):
         if agg.column is None:
             inner = "*"
         elif isinstance(agg.column, JSONPath):
-            if agg.func != "COUNT" and ctx.dialect == "postgres":
-                # jsonb has no SUM/AVG/MIN/MAX: aggregate the numeric value.
-                inner = f"({self._json_text(agg.column, ctx)})::numeric"
-            else:
-                inner = self._json_value(agg.column, ctx)
-        elif isinstance(agg.column, FieldDescriptor):
-            inner = agg.column._col_ref().full_name()
-        elif isinstance(agg.column, str):
-            inner = _check_name(agg.column, _COLUMN_RE, "column name")
+            inner = self._json_aggregate_arg(agg, ctx)
         else:
-            raise TypeError(f"Aggregate column must be a field or column name, got {agg.column!r}")
+            if isinstance(agg.column, FieldDescriptor):
+                inner = agg.column._col_ref().full_name()
+            elif isinstance(agg.column, str):
+                inner = _check_name(agg.column, _COLUMN_RE, "column name")
+            else:
+                raise TypeError(f"Aggregate column must be a field or column name, got {agg.column!r}")
+            if agg.func == "AVG" and ctx.dialect != "sqlite":
+                # AVG of integers is a DECIMAL on MySQL (rounded to 4 places)
+                # and a NUMERIC on PostgreSQL; SQLite returns a double.
+                inner = f"CAST({inner} AS {_FLOAT_TYPE[ctx.dialect]})"
         return f"{agg.func}({'DISTINCT ' if agg.distinct else ''}{inner})"
+
+    def _json_aggregate_arg(self, agg: Aggregate, ctx: _Ctx) -> str:
+        """SUM / AVG / MIN / MAX aggregate a JSON path as a number on every database.
+
+        SQLite and MySQL aggregate JSON numbers as numbers (MySQL's MIN / MAX
+        return them as JSON text, converted in Python by ``_json_number``).
+        """
+        if agg.func == "COUNT" or ctx.dialect != "postgres":
+            return self._json_value(agg.column, ctx)
+        # jsonb has no SUM/AVG/MIN/MAX: aggregate the numeric value.
+        target = "DOUBLE PRECISION" if agg.func == "AVG" else "NUMERIC"
+        return f"CAST({self._json_text(agg.column, ctx)} AS {target})"
 
     def _sql_operand(self, node: ASTNode, ctx: _Ctx, field: Optional[FieldDescriptor] = None) -> str:
         if isinstance(node, ColumnRef):
@@ -382,12 +517,58 @@ class QueryBuilder(Generic[T]):
         if isinstance(node, JSONPath):
             return self._json_value(node, ctx)
         if isinstance(node, Arithmetic):
+            if node.op == "/":
+                return self._sql_division(node, ctx)
             left = self._sql_operand(node.left, ctx)
             right = self._sql_operand(node.right, ctx)
             return f"({left} {node.op} {right})"
+        if isinstance(node, Func):
+            # Text functions apply to a JSON value's text, not to its JSON form.
+            arg = self._json_text(node.arg, ctx) if isinstance(node.arg, JSONPath) else self._sql_operand(node.arg, ctx)
+            return f"{node.name}({arg})"
         if isinstance(node, Subquery):
             return f"({node.query._sql_select(ctx)})"
         raise TypeError(f"Unsupported expression: {node!r}")
+
+    def _sql_division(self, node: Arithmetic, ctx: _Ctx) -> str:
+        """``a / b`` as true division with NULL for a zero divisor, on every database.
+
+        Without the casts, integers divide as integers on SQLite and PostgreSQL
+        and as a 4-place DECIMAL on MySQL; PostgreSQL raises on division by zero.
+        """
+        left = f"CAST({self._sql_operand(node.left, ctx)} AS {_FLOAT_TYPE[ctx.dialect]})"
+        right = node.right
+        if isinstance(right, Literal):
+            value = right.value
+            if isinstance(value, (int, float, Decimal)) and not isinstance(value, bool) and value == 0:
+                return f"({left} / NULL)"
+            return f"({left} / {self._sql_operand(right, ctx)})"
+        return f"({left} / NULLIF({self._sql_operand(right, ctx)}, 0))"
+
+    def _sql_like(self, value_sql: str, op: str, right: ASTNode, ctx: _Ctx) -> str:
+        """LIKE / ILIKE / CSLIKE (and NOT ...) on an already compiled value."""
+        negated = op.startswith("NOT ")
+        kind = op[4:] if negated else op
+        if kind == "LIKE":  # the database's own rules
+            return f"{value_sql} {op} {self._sql_operand(right, ctx)}"
+        pattern = _check_like_pattern(right.value if isinstance(right, Literal) else right, op)
+        not_sql = "NOT " if negated else ""
+        if kind == "ILIKE":
+            ctx.params.append(pattern)
+            if ctx.dialect == "postgres":
+                return f"{value_sql} {not_sql}ILIKE ?"
+            if ctx.dialect == "mysql":
+                # utf8mb4_bin: only the case is folded, accents still count (as on PostgreSQL).
+                return f"LOWER({value_sql}) {not_sql}LIKE LOWER(?) COLLATE utf8mb4_bin"
+            return f"lower({value_sql}) {not_sql}LIKE lower(?) ESCAPE '\\'"
+        # CSLIKE
+        if ctx.dialect == "sqlite":
+            ctx.params.append(_like_to_glob(pattern))  # SQLite's LIKE ignores case
+            return f"{value_sql} {not_sql}GLOB ?"
+        ctx.params.append(pattern)
+        if ctx.dialect == "mysql":
+            return f"{value_sql} {not_sql}LIKE ? COLLATE utf8mb4_bin"
+        return f"{value_sql} {not_sql}LIKE ?"
 
     def _sql_condition(self, node: Condition, ctx: _Ctx, nested: bool = False) -> str:
         if isinstance(node, BooleanOp):
@@ -408,10 +589,11 @@ class QueryBuilder(Generic[T]):
             raise ValueError(f"Unsupported operator: {node.op!r}")
         if isinstance(node.left, JSONPath):
             return self._sql_json_comparison(node.left, op, node.right, ctx)
-        field = node.left.field if isinstance(node.left, ColumnRef) else None
-        convert = field if op not in ("LIKE", "NOT LIKE") else None
         left = self._sql_operand(node.left, ctx)
         right = node.right
+        if op in LIKE_OPERATORS:
+            return self._sql_like(left, op, right, ctx)
+        convert = node.left.field if isinstance(node.left, ColumnRef) else None
 
         if isinstance(right, Literal) and right.value is None:
             if op in ("=", "IS"):
@@ -501,8 +683,8 @@ class QueryBuilder(Generic[T]):
         return f"{value_sql} IS {'NOT ' if negate else ''}NULL"
 
     def _sql_json_comparison(self, path: JSONPath, op: str, right: ASTNode, ctx: _Ctx) -> str:
-        if op in ("LIKE", "NOT LIKE"):
-            return f"{self._json_text(path, ctx)} {op} {self._sql_operand(right, ctx)}"
+        if op in LIKE_OPERATORS:
+            return self._sql_like(self._json_text(path, ctx), op, right, ctx)
         value = self._json_value(path, ctx)
         if isinstance(right, Literal) and right.value is None:
             if op in ("=", "IS"):
@@ -535,12 +717,9 @@ class QueryBuilder(Generic[T]):
             return f"{self._json_select(item, ctx)} AS {item.alias_name}"
         return item
 
-    def _sql_order_item(self, item: SelectItem, ctx: _Ctx) -> str:
-        if isinstance(item, Aggregate):
-            return self._sql_aggregate(item, ctx)
-        if isinstance(item, JSONPath):
-            return self._json_value(item, ctx)
-        return item
+    def _sql_order_item(self, item: OrderItem, ctx: _Ctx) -> str:
+        """An ORDER BY / GROUP BY item: a checked column name or an expression."""
+        return item if isinstance(item, str) else self._sql_operand(item, ctx)
 
     def _sql_select(self, ctx: _Ctx) -> str:
         """The full SELECT statement; parameters are appended to ``ctx`` in text order."""
@@ -564,7 +743,10 @@ class QueryBuilder(Generic[T]):
         if self._having is not None:
             sql += " HAVING " + self._sql_condition(self._having, ctx)
         if self._order_bys:
-            parts = [f"{self._sql_order_item(col, ctx)} {d}" for col, d in self._order_bys]
+            parts: List[str] = []
+            for col, direction, nulls in self._order_bys:
+                compile_item = (lambda c=col: self._sql_order_item(c, ctx))
+                parts.extend(_order_terms(compile_item, direction, nulls, ctx.dialect))
             sql += " ORDER BY " + ", ".join(parts)
 
         if self._limit is not None:
@@ -612,15 +794,59 @@ class QueryBuilder(Generic[T]):
         q = self.select(*fields) if fields else self
         sql, params = q._compile_sql()
         rows = await get_engine().fetch_all(sql, tuple(params))
-        json_keys = [c.alias_name for c in q._columns if isinstance(c, JSONPath)]
-        for row in rows:
-            for key in json_keys:
-                value = row.get(key)
-                if isinstance(value, (bytes, bytearray)):
-                    value = value.decode()
-                if isinstance(value, str):
-                    row[key] = json.loads(value)
-        return rows
+        return _convert_rows(rows, q._value_converters())
+
+    # Result types -----------------------------------------------------
+    def _field_for(self, column: Any) -> Optional[FieldDescriptor]:
+        """The model field behind a select / aggregate column, if any."""
+        if isinstance(column, FieldDescriptor):
+            return column
+        if not isinstance(column, str):
+            return None
+        table, _, name = column.rpartition(".")
+        if table and table.rpartition(".")[2] != self.table_name:
+            return None
+        return getattr(self.model_cls, "_fields", {}).get(name)
+
+    def _aggregate_converter(self, agg: Aggregate) -> Optional[Callable[[Any], Any]]:
+        """COUNT -> int, AVG -> float, SUM -> the column's numeric type,
+        MIN / MAX -> the column's Python type; JSON numbers -> int or float."""
+        if agg.func == "COUNT":
+            return _to_int
+        if agg.func == "AVG":
+            return _to_float
+        if isinstance(agg.column, JSONPath):
+            return _json_number
+        field = self._field_for(agg.column)
+        if isinstance(field, (IntegerField, PrimaryKeyField)):
+            return _to_int  # SUM is a DECIMAL on MySQL, NUMERIC for bigints on PostgreSQL
+        if isinstance(field, FloatField):
+            return _to_float
+        if agg.func != "SUM" and field is not None and type(field).from_db is not FieldDescriptor.from_db:
+            return field.from_db  # e.g. MIN(datetime) is text on SQLite
+        return None
+
+    def _value_converters(self) -> Dict[str, Callable[[Any], Any]]:
+        """Result key -> converter, so values() returns the same types as
+        model instances, on every database."""
+        model_converters: Dict[str, Callable[[Any], Any]] = getattr(self.model_cls, "_from_db_converters", {})
+        converters: Dict[str, Callable[[Any], Any]] = {}
+        for item in self._columns or ["*"]:
+            if isinstance(item, Aggregate):
+                converter = self._aggregate_converter(item)
+                if converter is not None:
+                    converters[item.alias_name] = converter
+            elif isinstance(item, JSONPath):
+                converters[item.alias_name] = _decode_json
+            else:
+                table, _, name = item.rpartition(".")
+                if table and table.rpartition(".")[2] != self.table_name:
+                    continue  # another table's column
+                if name == "*":
+                    converters.update(model_converters)
+                elif name in model_converters:
+                    converters[name] = model_converters[name]
+        return converters
 
     async def count(self) -> int:
         engine = get_engine()
@@ -654,10 +880,13 @@ class QueryBuilder(Generic[T]):
             raise ValueError(f"{func.lower()}() returns one value; use .values() for grouped aggregates")
         q = self._unordered()
         q._columns = []
-        q = q.select(Aggregate(func, column, alias="value"))
+        agg = Aggregate(func, column, alias="value")
+        q = q.select(agg)
         sql, params = q._compile_sql()
         row = await get_engine().fetch_one(sql, tuple(params))
-        return row["value"] if row else None
+        value = row["value"] if row else None
+        converter = q._aggregate_converter(agg)
+        return converter(value) if converter is not None and value is not None else value
 
     async def sum(self, column: Any) -> Any:
         """``SUM(column)`` over the matching rows (``None`` when there are none)."""
@@ -698,7 +927,7 @@ class QueryBuilder(Generic[T]):
             raise ValueError(f"{action}() cannot be combined with {', '.join(unsupported)}")
 
     async def update(self, **values: Any) -> int:
-        """``UPDATE`` every matching row and return how many rows changed.
+        """``UPDATE`` every matching row and return how many rows matched (on every database).
 
         Values may be plain values or expressions such as ``Post.views + 1``.
         Instances already loaded in memory are not refreshed.
@@ -748,7 +977,7 @@ class CompoundQuery(Generic[T]):
         self.table_name = first.table_name
         self._first = first
         self._parts: List[Tuple[str, Any]] = list(parts)
-        self._order_bys: List[Tuple[str, str]] = []
+        self._order_bys: List[Tuple[str, str, Optional[str]]] = []  # (result column, dir, nulls)
         self._limit: Optional[int] = None
         self._offset: Optional[int] = None
         self._sibling_loading = True
@@ -782,13 +1011,12 @@ class CompoundQuery(Generic[T]):
     def except_(self, *others: Any) -> "CompoundQuery[T]":
         return self._add("EXCEPT", others)
 
-    def order_by(self, field: Any, direction: str = "asc") -> "CompoundQuery[T]":
-        direction_sql = direction.upper() if isinstance(direction, str) else None
-        if direction_sql not in ("ASC", "DESC"):
-            raise ValueError(f"order_by direction must be 'asc' or 'desc', got {direction!r}")
+    def order_by(self, field: Any, direction: str = "asc", nulls: Optional[str] = None) -> "CompoundQuery[T]":
+        """Sort the combined rows by a result column; ``nulls`` as in QueryBuilder.order_by()."""
+        direction_sql, nulls_sql = _parse_order(direction, nulls)
         name = field.name if isinstance(field, FieldDescriptor) else _check_name(field, _BARE_NAME_RE, "result column name")
         q = self._clone()
-        q._order_bys.append((name, direction_sql))
+        q._order_bys.append((name, direction_sql, nulls_sql))
         return q
 
     def limit(self, count: int) -> "CompoundQuery[T]":
@@ -827,7 +1055,14 @@ class CompoundQuery(Generic[T]):
             sql = f"{sql} {op} {self._member_sql(query, ctx, index)}"
             previous = op
         if self._order_bys:
-            sql += " ORDER BY " + ", ".join(f"{col} {d}" for col, d in self._order_bys)
+            if any(_nulls_need_emulation(d, nulls, ctx.dialect) for _, d, nulls in self._order_bys):
+                # The emulation sorts by an expression, which a compound
+                # query's ORDER BY does not accept: sort a wrapping SELECT.
+                sql = f"SELECT * FROM ({sql}) AS lunarphase_sorted"
+            parts: List[str] = []
+            for col, direction, nulls in self._order_bys:
+                parts.extend(_order_terms(lambda c=col: c, direction, nulls, ctx.dialect))
+            sql += " ORDER BY " + ", ".join(parts)
         if self._limit is not None:
             sql += f" LIMIT {self._limit}"
         elif self._offset is not None and ctx.dialect in _NO_LIMIT:
@@ -852,7 +1087,11 @@ class CompoundQuery(Generic[T]):
 
     async def values(self) -> List[Dict[str, Any]]:
         sql, params = self._compile_sql()
-        return await get_engine().fetch_all(sql, tuple(params))
+        rows = await get_engine().fetch_all(sql, tuple(params))
+        return _convert_rows(rows, self._value_converters())
+
+    def _value_converters(self) -> Dict[str, Callable[[Any], Any]]:
+        return self._first._value_converters()  # result columns are named by the first query
 
     async def count(self) -> int:
         engine = get_engine()

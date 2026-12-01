@@ -45,6 +45,7 @@ Measured with `benchmarks/orm_benchmark.py`; see [BENCHMARK.md](BENCHMARK.md) fo
 - On PostgreSQL, migrations create `JSONField` columns as `JSONB` instead of `JSON`. PostgreSQL's `json` type has no equality operator, so `UNION`, `INTERSECT`, `EXCEPT`, `DISTINCT` and `GROUP BY` fail on tables that use it.
   - JSON path queries also work on existing `json` columns.
   - To use set operations on an existing table, convert the column: `ALTER TABLE t ALTER COLUMN c TYPE jsonb USING c::jsonb`.
+- MySQL connections set the `FOUND_ROWS` client flag, so `engine.execute()` and `query.update()` return the number of rows an `UPDATE` matched, as on SQLite and PostgreSQL. MySQL previously counted only rows whose values changed.
 - Linux wheels target manylinux2014 (glibc 2.17). Since 0.1.3 the x86_64 wheel required glibc 2.34 or newer. Older distributions (Ubuntu 20.04, Debian 11, Amazon Linux 2, RHEL 8) therefore fell back to the source distribution and needed a Rust toolchain to install.
 
 ### Added
@@ -54,11 +55,16 @@ Measured with `benchmarks/orm_benchmark.py`; see [BENCHMARK.md](BENCHMARK.md) fo
     - Combine conditions with `&`, `|` and `~`, or with `and_()`, `or_()` and `not_()`.
     - `or_where()`.
     - New operators `not_in()`, `not_like()` and `between()`.
-    - Column-to-column comparisons and arithmetic (`Post.views + 1`).
+    - Column-to-column comparisons and arithmetic (`Post.views + 1`). `/` is true division on every database (`7 / 2` is `3.5`), and dividing by zero gives `NULL` instead of an error on PostgreSQL.
+  - **Results that do not depend on the database** (see [Database Differences](docs/database-differences.md)):
+    - `ilike()` / `not_ilike()` and `like(pattern, case_sensitive=True/False)` match with the same case rules everywhere, with `\` escaping `%` and `_`. Plain `like()` keeps each database's rules.
+    - `lower()` / `upper()` on columns and JSON paths, e.g. `User.email.lower() == "ada@example.com"`.
+    - `order_by(..., nulls="first" | "last")` on queries and set operations (emulated on SQLite and MySQL). `order_by()` also accepts expressions such as `User.name.lower()` or `Item.price / Item.weight`.
   - **Aggregates:**
     - `Count`, `Sum`, `Avg`, `Min` and `Max` expressions.
     - `group_by()`, `having()`, `distinct()`, and `values()`, which returns dicts.
     - Scalar `sum()`, `avg()`, `min()` and `max()`.
+    - Results have the same Python type on every database: `Count` is an `int`, `Avg` a full-precision `float` (MySQL would round to 4 decimals), `Sum` an `int` over integer columns, `Min` / `Max` the column's type. `values()` converts model columns as instances do (`datetime`, `bool`, decoded JSON).
   - **Bulk writes:**
     - `Model.bulk_create()` (multi-row `INSERT`; generated ids on PostgreSQL and SQLite 3.35+).
     - `query.update(**values)` and `query.delete()`, which return affected row counts.
@@ -103,7 +109,7 @@ Measured with `benchmarks/orm_benchmark.py`; see [BENCHMARK.md](BENCHMARK.md) fo
 ### CI
 
 - Integration tests against live MySQL 8.4 and PostgreSQL 17 servers.
-- Differential fuzz tests of the query compiler on SQLite, MySQL and PostgreSQL. They check random queries against a Python model of SQL semantics, including three-valued logic and each dialect's NULL ordering. The queries cover `WHERE`, `ORDER BY`/`LIMIT`/`OFFSET`, `GROUP BY`/`HAVING` and set operations, over int, float, text, datetime, boolean and JSON-path values.
+- Differential fuzz tests of the query compiler on SQLite, MySQL and PostgreSQL. They check random queries against a Python model of SQL semantics, including three-valued logic and each dialect's NULL ordering and case rules. The queries cover `WHERE`, `ORDER BY`/`LIMIT`/`OFFSET`, `GROUP BY`/`HAVING` and set operations, over int, float, text, datetime, boolean and JSON-path values, and check the Python types of results.
 - The release workflow works on current GitHub runners: Python 3.9 is no longer available on `ubuntu-latest`, and the `macos-14` image was retired.
 - Before publishing, the release workflow checks every distribution with `twine check` and installs the Linux wheel on Debian 11 for a smoke test.
 - Publishing uses PyPI trusted publishing instead of an API token.

@@ -361,13 +361,18 @@ class MySQLEngine(DatabaseEngine):
         if not self._pool:
             if aiomysql is None:
                 raise ImportError("aiomysql is required for MySQL support. Install it with 'pip install \"lunarphase-orm[mysql]\"'.")
+            from pymysql.constants import CLIENT  # installed with aiomysql
+
             self._pool = await aiomysql.create_pool(
                 host=self.host,
                 port=self.port,
                 user=self.user,
                 password=self.password,
                 db=self.db,
-                autocommit=True
+                autocommit=True,
+                # UPDATE reports the rows it matched, not only those whose
+                # value changed, as SQLite and PostgreSQL do.
+                client_flag=CLIENT.FOUND_ROWS,
             )
 
     async def disconnect(self):

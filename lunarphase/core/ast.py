@@ -29,6 +29,23 @@ def _as_list(values: Any) -> Any:
     return list(values)
 
 
+# LIKE operators. "LIKE" follows the database's own case rules; "ILIKE" is
+# case-insensitive and "CSLIKE" case-sensitive on every database.
+LIKE_OPERATORS = frozenset({"LIKE", "NOT LIKE", "ILIKE", "NOT ILIKE", "CSLIKE", "NOT CSLIKE"})
+
+
+def _like_op(case_sensitive: Optional[bool], negate: bool) -> str:
+    if case_sensitive is None:
+        op = "LIKE"
+    elif case_sensitive is True:
+        op = "CSLIKE"
+    elif case_sensitive is False:
+        op = "ILIKE"
+    else:
+        raise TypeError(f"case_sensitive must be True, False or None, got {case_sensitive!r}")
+    return f"NOT {op}" if negate else op
+
+
 def as_operand(value: Any) -> ASTNode:
     """Turn a column, expression, subquery or plain value into an operand node."""
     if isinstance(value, Comparable):
@@ -80,11 +97,32 @@ class Comparable:
         right = Subquery(values) if _is_subquery(values) else Literal(_as_list(values))
         return BinaryOp(self._operand(), "NOT IN", right)
 
-    def like(self, pattern: str) -> "BinaryOp":
-        return BinaryOp(self._operand(), "LIKE", Literal(pattern))
+    def like(self, pattern: str, case_sensitive: Optional[bool] = None) -> "BinaryOp":
+        """``LIKE`` with ``%`` (any text) and ``_`` (one character) wildcards.
 
-    def not_like(self, pattern: str) -> "BinaryOp":
-        return BinaryOp(self._operand(), "NOT LIKE", Literal(pattern))
+        ``case_sensitive=None`` keeps the database's own rule: case-insensitive
+        on SQLite and on MySQL columns, case-sensitive on PostgreSQL. ``True``
+        or ``False`` gives the same result on every database, and then ``\\``
+        escapes a wildcard everywhere (``like("100\\%", case_sensitive=False)``).
+        """
+        return BinaryOp(self._operand(), _like_op(case_sensitive, negate=False), Literal(pattern))
+
+    def not_like(self, pattern: str, case_sensitive: Optional[bool] = None) -> "BinaryOp":
+        return BinaryOp(self._operand(), _like_op(case_sensitive, negate=True), Literal(pattern))
+
+    def ilike(self, pattern: str) -> "BinaryOp":
+        """Case-insensitive ``LIKE`` on every database; same as ``like(pattern, case_sensitive=False)``."""
+        return self.like(pattern, case_sensitive=False)
+
+    def not_ilike(self, pattern: str) -> "BinaryOp":
+        return self.not_like(pattern, case_sensitive=False)
+
+    def lower(self) -> "Func":
+        """``LOWER(value)``, e.g. ``User.email.lower() == "ada@example.com"`` matches any case."""
+        return Func("LOWER", self._operand())
+
+    def upper(self) -> "Func":
+        return Func("UPPER", self._operand())
 
     def between(self, low: Any, high: Any) -> "BinaryOp":
         return BinaryOp(self._operand(), "BETWEEN", Literal((low, high)))
@@ -161,6 +199,12 @@ class Subquery(ASTNode):
 
 
 class Arithmetic(Comparable, ASTNode):
+    """``a + b``, ``a - b``, ``a * b`` or ``a / b``.
+
+    ``/`` is true division on every database (``7 / 2`` is 3.5, as in
+    Python), and dividing by zero gives NULL instead of an error.
+    """
+
     OPERATORS = ("+", "-", "*", "/")
 
     def __init__(self, left: ASTNode, op: str, right: ASTNode):
@@ -175,6 +219,28 @@ class Arithmetic(Comparable, ASTNode):
 
     def __repr__(self) -> str:
         return f"<Arithmetic ({self.left} {self.op} {self.right})>"
+
+
+class Func(Comparable, ASTNode):
+    """A one-argument SQL function: ``User.name.lower()``, ``User.code.upper()``.
+
+    Usable in conditions and ``order_by()``. SQLite folds ASCII letters only.
+    """
+
+    FUNCTIONS = ("LOWER", "UPPER")
+
+    def __init__(self, name: str, arg: ASTNode):
+        name = name.upper() if isinstance(name, str) else name
+        if name not in self.FUNCTIONS:
+            raise ValueError(f"Unsupported function: {name!r}")
+        self.name = name
+        self.arg = arg
+
+    def _operand(self) -> ASTNode:
+        return self
+
+    def __repr__(self) -> str:
+        return f"<Func {self.name}({self.arg})>"
 
 
 _JSON_KEY_RE = re.compile(r"^[A-Za-z0-9_\-]+$")
@@ -244,6 +310,11 @@ class Aggregate(Comparable, ASTNode):
     In ``select()`` it is emitted as ``FUNC(column) AS alias`` so result keys
     are the same on every database; the default alias is ``func_column``
     (``count`` for ``Count()``), override it with ``.as_("name")``.
+
+    Results have the same Python type on every database: COUNT is an int,
+    AVG a float, SUM an int over integer columns and a float over float
+    columns, MIN / MAX the column's type; over a JSON path SUM / MIN / MAX
+    give an int for whole numbers, else a float.
     """
 
     FUNCTIONS = ("COUNT", "SUM", "AVG", "MIN", "MAX")

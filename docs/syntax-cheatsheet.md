@@ -156,6 +156,10 @@ users = await (
     .all()
 )
 
+# NULLs last on every database; sort by an expression
+users = await User.query().order_by("last_login", "desc", nulls="last").all()
+users = await User.query().order_by(User.username.lower()).all()
+
 # Counting & Existence
 total_count = await User.where(User.age >= 18).count()
 is_exists = await User.where(username="alice").exists()
@@ -186,6 +190,10 @@ users_with_posts = await User.with_relations("posts").all()
 | `User.field.not_in([a, b])` | `field NOT IN (?, ?)` | `User.where(User.id.not_in([1, 2]))` |
 | `User.field.not_like(p)` | `field NOT LIKE ?` | `User.where(User.email.not_like("%@test.%"))` |
 | `User.field.between(a, b)` | `field BETWEEN ? AND ?` | `User.where(User.age.between(18, 30))` |
+| `User.field.ilike(p)` | case-insensitive LIKE on every database | `User.where(User.email.ilike("%@GMAIL.com"))` |
+| `User.field.like(p, case_sensitive=True)` | case-sensitive LIKE on every database | `User.where(User.code.like("AB%", case_sensitive=True))` |
+| `User.field.lower()` / `.upper()` | `LOWER(field)` / `UPPER(field)` | `User.where(User.email.lower() == "ada@example.com")` |
+| `a / b` | true division, `NULL` when `b` is 0 | `Item.where(Item.price / Item.weight > 10)` |
 | `(cond1) & (cond2)` | `cond1 AND cond2` | `User.where((User.age > 18) & (User.vip == True))` |
 | `(cond1) \| (cond2)` | `cond1 OR cond2` | `User.where((User.role == "admin") \| (User.vip == True))` |
 | `~(cond)` | `NOT (cond)` | `User.where(~(User.country == "ID"))` |
