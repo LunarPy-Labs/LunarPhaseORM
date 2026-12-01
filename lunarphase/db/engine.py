@@ -1,6 +1,8 @@
 import asyncio
 import contextvars
+import logging
 import re
+import sys
 import threading
 from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator, Dict, List, Optional, Sequence, Tuple
@@ -69,11 +71,30 @@ class _LoopLocalLock:
         return self._lock
 
 
+#: Every SQL statement an engine sends is logged here: at DEBUG level, or at
+#: INFO for engines created with ``echo=True``.
+sql_logger = logging.getLogger("lunarphase.sql")
+_MAX_LOGGED_PARAMS = 500  # characters of the parameters' repr
+
+
+def _enable_echo_output() -> None:
+    """Make ``echo=True`` visible without any logging configuration (like SQLAlchemy)."""
+    if sql_logger.level == logging.NOTSET or sql_logger.level > logging.INFO:
+        sql_logger.setLevel(logging.INFO)
+    if not sql_logger.handlers and not logging.getLogger().handlers:
+        handler = logging.StreamHandler(sys.stdout)
+        handler.setFormatter(logging.Formatter("[lunarphase.sql] %(message)s"))
+        sql_logger.addHandler(handler)
+
+
 class DatabaseEngine:
     """Base Async Database Engine abstraction."""
 
-    def __init__(self, url: str):
+    _echo = False  # also for subclasses that do not call __init__
+
+    def __init__(self, url: str, echo: bool = False):
         self.url = url
+        self.echo = echo
         self.dialect = self._parse_dialect(url)
         # Per-engine: which transaction (if any) the current task runs in.
         self._tx_var: contextvars.ContextVar[Optional[_Transaction]] = contextvars.ContextVar(
@@ -82,6 +103,32 @@ class DatabaseEngine:
 
     def _parse_dialect(self, url: str) -> str:
         return _dialect_from_url(url)
+
+    @property
+    def echo(self) -> bool:
+        """Log every statement at INFO level (shown on stdout unless logging is configured)."""
+        return self._echo
+
+    @echo.setter
+    def echo(self, value: bool) -> None:
+        self._echo = bool(value)
+        if self._echo:
+            _enable_echo_output()
+
+    def _log_sql(self, sql: str, params: Sequence[Any] = ()) -> None:
+        if self._echo:
+            level = logging.INFO
+        elif sql_logger.isEnabledFor(logging.DEBUG):
+            level = logging.DEBUG
+        else:
+            return
+        if params:
+            shown = repr(tuple(params))
+            if len(shown) > _MAX_LOGGED_PARAMS:
+                shown = shown[:_MAX_LOGGED_PARAMS] + " ...)"
+            sql_logger.log(level, "%s  %s", sql, shown)
+        else:
+            sql_logger.log(level, "%s", sql)
 
     async def __aenter__(self) -> "DatabaseEngine":
         await self.connect()
@@ -120,10 +167,15 @@ class DatabaseEngine:
             return
         async with self._begin() as conn:
             token = self._tx_var.set(_Transaction(conn))
+            self._log_sql("BEGIN")
             try:
                 yield self
+            except BaseException:
+                self._log_sql("ROLLBACK")
+                raise
             finally:
                 self._tx_var.reset(token)
+            self._log_sql("COMMIT")
 
     def _begin(self):
         """Async context manager yielding a connection inside BEGIN..COMMIT."""
@@ -214,8 +266,8 @@ def _sqlite_lastrowid(db: Any, sql: str, params: tuple) -> Any:
 
 
 class SQLiteEngine(DatabaseEngine):
-    def __init__(self, url: str):
-        super().__init__(url)
+    def __init__(self, url: str, echo: bool = False):
+        super().__init__(url, echo=echo)
         self.db_path = _sqlite_path(url)
         self._conn: Optional["aiosqlite.Connection"] = None
         # SQLite uses one shared connection; this lock keeps other tasks'
@@ -291,18 +343,22 @@ class SQLiteEngine(DatabaseEngine):
                 raise
 
     async def fetch_all(self, sql: str, params: tuple = ()) -> List[Dict[str, Any]]:
+        self._log_sql(sql, params)
         async with self._connection() as conn:
             return await self._call(conn, _sqlite_dicts, sql, params)
 
     async def fetch_rows(self, sql: str, params: tuple = ()) -> Tuple[Tuple[str, ...], Sequence[Any]]:
+        self._log_sql(sql, params)
         async with self._connection() as conn:
             return await self._call(conn, _sqlite_rows, sql, params)
 
     async def execute(self, sql: str, params: tuple = ()) -> Any:
+        self._log_sql(sql, params)
         async with self._connection() as conn:
             return await self._call(conn, _sqlite_rowcount, sql, params)
 
     async def execute_insert(self, sql: str, params: tuple = (), pk_name: str = "id") -> Any:
+        self._log_sql(sql, params)
         async with self._connection() as conn:
             return await self._call(conn, _sqlite_lastrowid, sql, params)
 
@@ -345,8 +401,8 @@ def _to_postgres_paramstyle(sql: str) -> str:
 
 
 class MySQLEngine(DatabaseEngine):
-    def __init__(self, url: str):
-        super().__init__(url)
+    def __init__(self, url: str, echo: bool = False):
+        super().__init__(url, echo=echo)
         # URL format: mysql[+driver]://user:password@host:port/database
         # Credentials may be percent-encoded (e.g. p%40ss for p@ss).
         parts = urlsplit(url)
@@ -403,11 +459,13 @@ class MySQLEngine(DatabaseEngine):
                 raise
             await conn.commit()
 
-    @staticmethod
-    async def _run(cur: Any, sql: str, params: tuple) -> Any:
+    async def _run(self, cur: Any, sql: str, params: tuple) -> Any:
         if params:
-            return await cur.execute(_to_mysql_paramstyle(sql), params)
+            sql = _to_mysql_paramstyle(sql)
+            self._log_sql(sql, params)
+            return await cur.execute(sql, params)
         # Without parameters the driver does no %-formatting, so SQL is sent verbatim.
+        self._log_sql(sql)
         return await cur.execute(sql)
 
     async def fetch_all(self, sql: str, params: tuple = ()) -> List[Dict[str, Any]]:
@@ -438,8 +496,8 @@ class MySQLEngine(DatabaseEngine):
 
 
 class PostgresEngine(DatabaseEngine):
-    def __init__(self, url: str):
-        super().__init__(url)
+    def __init__(self, url: str, echo: bool = False):
+        super().__init__(url, echo=echo)
         # asyncpg only understands postgres:// and postgresql:// schemes.
         self.dsn = re.sub(r"^postgres(?:ql)?\+\w+://", "postgresql://", url, flags=re.IGNORECASE)
         self._pool = None
@@ -483,12 +541,14 @@ class PostgresEngine(DatabaseEngine):
 
     async def fetch_all(self, sql: str, params: tuple = ()) -> List[Dict[str, Any]]:
         sql_conv = self._convert_placeholders(sql)
+        self._log_sql(sql_conv, params)
         async with self._connection() as conn:
             records = await conn.fetch(sql_conv, *params)
             return [dict(r) for r in records]
 
     async def fetch_rows(self, sql: str, params: tuple = ()) -> Tuple[Tuple[str, ...], Sequence[Any]]:
         sql_conv = self._convert_placeholders(sql)
+        self._log_sql(sql_conv, params)
         async with self._connection() as conn:
             records = await conn.fetch(sql_conv, *params)  # asyncpg.Record: index-accessible
         columns = tuple(records[0].keys()) if records else ()
@@ -496,6 +556,7 @@ class PostgresEngine(DatabaseEngine):
 
     async def execute(self, sql: str, params: tuple = ()) -> Any:
         sql_conv = self._convert_placeholders(sql)
+        self._log_sql(sql_conv, params)
         async with self._connection() as conn:
             return await conn.execute(sql_conv, *params)
 
@@ -503,6 +564,7 @@ class PostgresEngine(DatabaseEngine):
         sql_conv = self._convert_placeholders(sql)
         if "RETURNING" not in sql_conv.upper():
             sql_conv = f"{sql_conv.rstrip().rstrip(';')} RETURNING {pk_name}"
+        self._log_sql(sql_conv, params)
         async with self._connection() as conn:
             row = await conn.fetchrow(sql_conv, *params)
         if row is None:
@@ -535,13 +597,17 @@ def _peek_engine() -> Optional[DatabaseEngine]:
     return _default_engine
 
 
-def create_engine(url: str) -> DatabaseEngine:
+def create_engine(url: str, echo: bool = False) -> DatabaseEngine:
+    """Create the engine for ``url`` and make it the default one.
+
+    ``echo=True`` logs every SQL statement and its parameters (see ``sql_logger``).
+    """
     dialect = _dialect_from_url(url)
     if dialect == "sqlite":
-        engine: DatabaseEngine = SQLiteEngine(url)
+        engine: DatabaseEngine = SQLiteEngine(url, echo=echo)
     elif dialect == "mysql":
-        engine = MySQLEngine(url)
+        engine = MySQLEngine(url, echo=echo)
     else:
-        engine = PostgresEngine(url)
+        engine = PostgresEngine(url, echo=echo)
     set_engine(engine)
     return engine

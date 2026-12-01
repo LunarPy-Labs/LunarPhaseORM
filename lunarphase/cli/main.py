@@ -21,6 +21,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--database-url", "-d",
         help=f"Database URL, e.g. sqlite:///app.db (default: ${ENV_DATABASE_URL})",
     )
+    common.add_argument("--echo", action="store_true", help="Print every SQL statement")
     common.add_argument(
         "--migrations-dir",
         help=f"Directory holding migration files (default: ${ENV_MIGRATIONS_DIR} or '{MIGRATIONS_DIR}')",
@@ -137,6 +138,8 @@ async def run_cli(argv: Optional[Sequence[str]] = None) -> int:
     engine: Optional[DatabaseEngine] = None
     try:
         engine = create_engine(url) if url else get_engine()
+        if args.echo:
+            engine.echo = True
     except (RuntimeError, ValueError) as exc:
         if isinstance(exc, RuntimeError):
             _error(f"no database configured. Pass --database-url or set ${ENV_DATABASE_URL}.")

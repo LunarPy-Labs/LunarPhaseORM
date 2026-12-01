@@ -62,6 +62,9 @@ engine = create_engine("postgres://user:pass@localhost:5432/dbname")
 
 # MySQL
 engine = create_engine("mysql://user:pass@localhost:3306/dbname")
+
+# Print every SQL statement (logger "lunarphase.sql")
+engine = create_engine("sqlite:///app.db", echo=True)
 ```
 
 ---

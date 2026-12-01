@@ -115,6 +115,10 @@ Measured with `benchmarks/orm_benchmark.py`; see [BENCHMARK.md](BENCHMARK.md) fo
   - A failed commit is answered by the app's error handling, so a handler registered for the exception can choose the status. Sanic would otherwise only log errors from response middleware and send the original response.
   - The engine is connected and disconnected with the server, in every worker.
 - `get_or_404(Model, pk)` for FastAPI, Litestar and Sanic.
+- **SQL logging:** `create_engine(url, echo=True)` (or `engine.echo = True`) logs every statement with its parameters, plus `BEGIN` / `COMMIT` / `ROLLBACK`. It logs the SQL the driver receives, after placeholder conversion.
+  - Statements go to the `lunarphase.sql` logger: `INFO` with `echo`, `DEBUG` otherwise.
+  - Output goes to stdout when logging is not configured.
+  - The CLI takes `--echo`.
 - **Laravel-style migration commands:**
   - `migrate --step`;
   - `rollback --step N` / `--batch N`;

@@ -48,6 +48,31 @@ engine = create_engine("mysql://user:password@localhost:3306/my_database")
 
 ---
 
+### Seeing the SQL (`echo=True`)
+
+Pass `echo=True` to print every statement LunarPhaseORM sends, with its parameters, plus `BEGIN` / `COMMIT` / `ROLLBACK`:
+
+```python
+engine = create_engine("sqlite:///app.db", echo=True)   # or later: engine.echo = True
+```
+
+```text
+[lunarphase.sql] SELECT * FROM users WHERE users.age > ?  (18,)
+```
+
+- The output is the SQL the driver receives, so placeholders are `$1` on PostgreSQL and `%s` on MySQL. Parameter lists longer than 500 characters are shortened.
+- Statements go to the standard `logging` logger `lunarphase.sql`. `echo=True` logs them at `INFO` and prints to stdout when your application has not configured logging. Without `echo`, you can still see them by enabling `DEBUG` for that logger:
+
+  ```python
+  import logging
+  logging.getLogger("lunarphase.sql").setLevel(logging.DEBUG)
+  ```
+
+- The CLI accepts `--echo` as well: `lunarphase migrate --echo`.
+- Parameters are logged as given, so avoid `echo=True` in production when they include personal data or secrets.
+
+---
+
 ## 3. Defining Your First Model
 
 Models derive from `lunarphase.Model`. Declare database table attributes using field descriptors (`PrimaryKeyField`, `StringField`, `IntegerField`, etc.):
