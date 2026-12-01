@@ -105,11 +105,11 @@ Measured with `benchmarks/orm_benchmark.py`; see [BENCHMARK.md](BENCHMARK.md) fo
   - `lunarphase.integrations.fastapi.setup(app)` adds the request-scoped Unit of Work. It also connects the engine before the application's own lifespan starts and disconnects it afterwards.
   - The `UnitOfWorkDep` dependency gives a handler the request's unit of work.
   - `examples/fastapi_app.py` is a complete CRUD API built with `Model.to_pydantic()` schemas; the test suite runs it.
-- **Litestar integration (roadmap phase 8):** `pip install "lunarphase-orm[litestar]"`, then `Litestar(..., plugins=[LunarPhasePlugin()])`.
+- **Litestar integration (roadmap phase 8):** `pip install "lunarphase-orm[litestar]"` (Litestar 2.19+), then `Litestar(..., plugins=[LunarPhasePlugin()])`.
   - Adds the request-scoped Unit of Work and provides it as the `uow` dependency.
   - Handlers can return model instances; annotate them with a `to_pydantic()` schema for OpenAPI.
   - The engine is connected before the app's lifespan and startup hooks, and disconnected after its shutdown hooks.
-- **Sanic integration (roadmap phase 8):** `pip install "lunarphase-orm[sanic]"`, then `lunarphase.integrations.sanic.setup(app)`.
+- **Sanic integration (roadmap phase 8):** `pip install "lunarphase-orm[sanic]"` (Sanic 24.6+), then `lunarphase.integrations.sanic.setup(app)`.
   - The unit of work is `request.ctx.uow`. It is committed by response middleware that runs after the app's own, before anything is sent.
   - A failed commit is answered by the app's error handling, so a handler registered for the exception can choose the status. Sanic would otherwise only log errors from response middleware and send the original response.
   - The engine is connected and disconnected with the server, in every worker.
@@ -134,7 +134,8 @@ Measured with `benchmarks/orm_benchmark.py`; see [BENCHMARK.md](BENCHMARK.md) fo
 
 ### CI
 
-- Integration tests against live MySQL 8.4 and PostgreSQL 17 servers.
+- Integration tests against live MySQL 8.4 and PostgreSQL 17 servers. The job runs the whole suite, so the query fuzz tests and the cross-dialect tests also run against both servers.
+- A web integrations job tests Pydantic, FastAPI, Starlette, Litestar and Sanic in two configurations: Python 3.9 with the minimum framework versions, and Python 3.13 with the newest releases. Skipped tests fail the job, so a framework that fails to install cannot pass unnoticed. The framework test dependencies moved to a new `test-integrations` extra.
 - Differential fuzz tests of the query compiler on SQLite, MySQL and PostgreSQL. They check random queries against a Python model of SQL semantics, including three-valued logic and each dialect's NULL ordering and case rules. The queries cover `WHERE`, `ORDER BY`/`LIMIT`/`OFFSET`, `GROUP BY`/`HAVING` and set operations, over int, float, text, datetime, boolean and JSON-path values, and check the Python types of results.
 - The release workflow works on current GitHub runners: Python 3.9 is no longer available on `ubuntu-latest`, and the `macos-14` image was retired.
 - Before publishing, the release workflow checks every distribution with `twine check` and installs the Linux wheel on Debian 11 for a smoke test.

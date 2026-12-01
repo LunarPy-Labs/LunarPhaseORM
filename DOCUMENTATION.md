@@ -272,6 +272,8 @@ async with uow.begin() as session:
     # If any error occurs inside block, transaction is automatically rolled back!
 ```
 
+In web applications, the FastAPI, Starlette, Litestar and Sanic integrations open one `UnitOfWork` per request and commit it before the response is sent. See [Web Frameworks](docs/web-frameworks.md).
+
 ---
 
 ## 8. CLI Auto-Migration System

@@ -52,7 +52,7 @@ May - Jun               Jul - Aug           Sep - Oct           Nov - Dec       
 
 ### 🔷 Phase 8: Web Framework Integrations & Middlewares (v0.4.0)
 - **Target Timeline**: Januari 2027 *(1 Bulan)*
-- **Status**: 🚧 In progress
+- **Status**: ✅ Done (pending release)
 - [x] Request-scoped `UnitOfWork` ASGI middleware that commits before the response is sent; works with **Starlette** and any ASGI framework.
 - [x] FastAPI integration (`pip install "lunarphase-orm[fastapi]"`) with request-scoped `UnitOfWork` sessions.
 - [x] Integrations for **Litestar** (`LunarPhasePlugin`) and **Sanic** (`setup(app)`).

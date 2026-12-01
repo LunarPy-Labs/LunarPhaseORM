@@ -100,6 +100,10 @@ On rollback, pending registrations are discarded and unsaved changes on tracked 
 - in-memory objects are restored to their pre-commit state (for example, a new object's generated `id` goes back to `None`);
 - the registrations are kept, so you can fix the problem and call `commit()` again.
 
+Instances stay tracked after a successful `commit()` (and after `rollback()`): a change made later in the same block is written by the next `commit()` or when the block ends. Objects inserted by a commit are tracked from then on; deleted ones are not.
+
+`commit()` with nothing to write does not touch the database.
+
 You can also open a transaction directly on the engine:
 
 ```python
@@ -109,3 +113,7 @@ async with engine.transaction():
 ```
 
 > **MySQL note:** MySQL commits DDL statements (`CREATE`, `ALTER`, `DROP`) implicitly, so they cannot be rolled back.
+
+## 5. In Web Applications
+
+Web framework integrations give every HTTP request its own `UnitOfWork`, committed before the response is sent and rolled back for error responses. See [Web Frameworks](web-frameworks.md) for FastAPI, Starlette, Litestar and Sanic.

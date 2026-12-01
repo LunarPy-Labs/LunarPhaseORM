@@ -58,6 +58,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install maturin
 maturin develop --extras test   # builds the Rust core + installs test dependencies
+# add ",test-integrations" to also run the FastAPI / Litestar / Sanic tests
 
 pytest --benchmark-disable                              # with the Rust core
 LUNARPHASE_DISABLE_RUST=1 pytest --benchmark-disable    # pure-Python fallback
@@ -173,7 +174,7 @@ LunarPhaseORM is developed in structured milestone phases. Core phases 1 through
 - ✅ **Phases 1 - 5 (Completed - v0.1.0)**: Core Descriptors, Multi-driver Async Engines, N+1 Auto-Batching, Rust Snapshot Isolation & Dirty Tracking, CLI Auto-Migrations.
 - 🔷 **Phase 6 (Sep - Oct 2026)**: Native Rust PostgreSQL/MySQL drivers (`sqlx`) & Connection Pool engine.
 - ✅ **Phase 7 (done, to be released as v0.3.0)**: Advanced query constructs (`OR` / `NOT`, `GROUP BY`, `HAVING`, set operations, CTEs) & JSON path query operators.
-- 🚧 **Phase 8 (in progress)**: Framework integrations: request-scoped Unit of Work for FastAPI, Starlette, Litestar and Sanic, plus Pydantic v2 schemas, are done; a CI job for the integrations is next.
+- ✅ **Phase 8 (done, release pending)**: Framework integrations: request-scoped Unit of Work for FastAPI, Starlette, Litestar and Sanic, plus Pydantic v2 schemas.
 - 🔷 **Phase 9 (Feb - Mar 2027)**: SIMD JSON parsing (`simd-json`) & v1.0.0 Stable Release.
 
 For full timeline details, research disclaimers, and milestone tracking, see [ROADMAP.md](ROADMAP.md).

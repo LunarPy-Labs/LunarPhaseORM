@@ -15,6 +15,18 @@ LunarPhaseORM can give every HTTP request its own `UnitOfWork`. Within a request
 
 See [Models & Fields](models-and-fields.md#5-pydantic-schemas-modelto_pydantic) for request and response schemas generated with `Model.to_pydantic()`.
 
+### Supported versions
+
+These are the oldest versions the test suite runs against (on Python 3.9). The extras install newer ones by default.
+
+| Package | Minimum | Notes |
+|---|---|---|
+| Pydantic | 2.0 | for `Model.to_pydantic()` |
+| FastAPI | 0.100 | with Starlette 0.27 |
+| Starlette / plain ASGI | 0.27 | `UnitOfWorkMiddleware` itself has no dependency |
+| Litestar | 2.19 | earlier 2.x releases fail to import with current `anyio`; with Pydantic installed, Litestar needs Pydantic 2.5+ |
+| Sanic | 24.6 | earlier releases do not finish streamed responses in ASGI mode |
+
 ---
 
 ## FastAPI

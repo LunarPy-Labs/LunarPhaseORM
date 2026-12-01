@@ -263,7 +263,34 @@ async with uow.begin():
 
 ---
 
-## 9. CLI Migration Commands
+## 9. Web Frameworks & Pydantic Schemas
+
+```python
+# Pydantic v2 schemas from a model (pip install "lunarphase-orm[pydantic]")
+UserOut = User.to_pydantic()            # responses
+UserIn = User.to_pydantic("create")     # request bodies, no auto-increment id
+UserPatch = User.to_pydantic("update")  # PATCH bodies, every field optional
+
+# FastAPI (pip install "lunarphase-orm[fastapi]")
+from lunarphase.integrations.fastapi import UnitOfWorkDep, get_or_404, setup
+setup(app)   # one UnitOfWork per request, committed before the response is sent
+
+# Starlette / any ASGI app
+from lunarphase.integrations.asgi import UnitOfWorkMiddleware, engine_lifespan
+app = Starlette(routes=routes, middleware=[Middleware(UnitOfWorkMiddleware)], lifespan=engine_lifespan(engine))
+
+# Litestar (pip install "lunarphase-orm[litestar]")
+from lunarphase.integrations.litestar import LunarPhasePlugin
+app = Litestar(route_handlers, plugins=[LunarPhasePlugin()])
+
+# Sanic (pip install "lunarphase-orm[sanic]")
+from lunarphase.integrations.sanic import setup
+setup(app)   # the request's unit of work is request.ctx.uow
+```
+
+---
+
+## 10. CLI Migration Commands
 
 ```bash
 # Check migration status
