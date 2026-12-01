@@ -96,6 +96,11 @@ Measured with `benchmarks/orm_benchmark.py`; see [BENCHMARK.md](BENCHMARK.md) fo
   - `"update"` makes every field optional for PATCH bodies, but still rejects `null` for non-nullable columns.
   - Defaults, nullability and `VARCHAR(n)` lengths carry over. `include=`, `exclude=` and `name=` customize the schema, and repeated calls return the same class.
   - Install with the new `pydantic` extra: `pip install "lunarphase-orm[pydantic]"`.
+- **Request-scoped Unit of Work for ASGI apps (roadmap phase 8):** `lunarphase.integrations.asgi.UnitOfWorkMiddleware` gives each HTTP request its own `UnitOfWork`, for Starlette and any ASGI framework. See [Web Frameworks](docs/web-frameworks.md).
+  - Tracked changes are committed in one transaction before the response is sent. A failed commit therefore reaches the client as a 500 error, not as a success response.
+  - 4xx / 5xx responses and exceptions discard the changes. `commit_on=` changes the policy.
+  - Changes made while streaming a body or in background tasks are committed when the application finishes.
+  - `engine_lifespan(engine)` connects the engine at startup and disconnects it at shutdown.
 - `mysql` and `postgres` extras, e.g. `pip install "lunarphase-orm[postgres]"`. The `mysql` extra also installs `cryptography`, which MySQL 8's default authentication needs without TLS. Missing-driver errors now point to these extras.
 
 - `DatabaseEngine.fetch_rows(sql, params)` returns `(column_names, rows)` with the driver's index-accessible rows. Custom engines inherit a default implementation built on `fetch_all()`.

@@ -40,4 +40,5 @@ nav:
   - Database Differences: database-differences.md
   - Relations & Auto-Batching: relations-and-batching.md
   - Unit of Work & Transactions: unit-of-work.md
+  - Web Frameworks: web-frameworks.md
   - Migrations & CLI: migrations-cli.md
