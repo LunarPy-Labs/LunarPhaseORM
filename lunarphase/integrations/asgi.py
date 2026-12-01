@@ -7,9 +7,10 @@
 * when the application starts its response, tracked changes and
   ``uow.register_new()`` / ``uow.register_deleted()`` objects are written in
   one transaction, or discarded for 4xx / 5xx responses;
-* the commit happens *before* the response is sent. If it fails, the error
-  propagates and the client gets a 500 response, not a success response for
-  data that was never saved.
+* the commit happens *before* the response is sent. If it fails, the
+  application's response is replaced by a plain 500 response and the error
+  is re-raised (so the server logs it), instead of the client receiving a
+  success response for data that was never saved.
 
 ``save()``, ``create()`` and ``delete()`` keep writing immediately, as
 outside a request. Use ``async with engine.transaction():`` in a handler
@@ -67,15 +68,25 @@ class UnitOfWorkMiddleware:
 
         uow = UnitOfWork(self.engine)
         committing: Optional[bool] = None  # decided when the response starts
+        commit_error: Optional[BaseException] = None
 
         async def send_with_commit(message: Message) -> None:
-            nonlocal committing
+            nonlocal committing, commit_error
+            if commit_error is not None:
+                return  # the application's response is replaced by a 500
             if message["type"] == "http.response.start" and committing is None:
                 committing = bool(self.commit_on(message["status"]))
-                if committing:
-                    await uow.commit()  # raises before anything reaches the client
-                else:
+                if not committing:
                     await uow.rollback()
+                else:
+                    try:
+                        await uow.commit()
+                    except Exception as exc:
+                        # Not raised here: frameworks treat errors from send()
+                        # as "after the response started" and mishandle them.
+                        commit_error = exc
+                        await uow.rollback()
+                        return
             await send(message)
 
         token = _current_uow.set(uow)
@@ -85,12 +96,25 @@ class UnitOfWorkMiddleware:
             await uow.rollback()
             raise
         else:
+            if commit_error is not None:
+                await _send_server_error(send)
+                raise commit_error
             if committing:
                 await uow.commit()  # changes made while streaming the body
             else:
                 await uow.rollback()  # error status, or no response at all
         finally:
             _current_uow.reset(token)
+
+
+async def _send_server_error(send: Send) -> None:
+    body = b"Internal Server Error"
+    await send({
+        "type": "http.response.start",
+        "status": 500,
+        "headers": [(b"content-type", b"text/plain; charset=utf-8"), (b"content-length", str(len(body)).encode())],
+    })
+    await send({"type": "http.response.body", "body": body})
 
 
 def engine_lifespan(engine: Optional[DatabaseEngine] = None) -> Callable[[Any], Any]:

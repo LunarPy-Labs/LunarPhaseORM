@@ -126,9 +126,14 @@ async def test_failed_commit_sends_nothing(engine):
         (await AsAuthor.where(id=2).first()).name = None  # NOT NULL: the commit fails
 
     sent = []
-    with pytest.raises(Exception, match="NOT NULL"):
-        sent = await request(UnitOfWorkMiddleware(endpoint(handler)))
-    assert sent == []  # the server turns the error into a 500, no false "200"
+
+    async def on_send(message):
+        sent.append(message)
+
+    with pytest.raises(Exception, match="NOT NULL"):  # re-raised for the server's log
+        await request(UnitOfWorkMiddleware(endpoint(handler)), on_send=on_send)
+    assert [m["type"] for m in sent] == ["http.response.start", "http.response.body"]
+    assert sent[0]["status"] == 500 and sent[1]["body"] == b"Internal Server Error"  # not the app's 200
     row = await engine.fetch_one("SELECT visits FROM as_authors WHERE id = 1")
     assert row["visits"] == 0  # the whole commit was rolled back
 
