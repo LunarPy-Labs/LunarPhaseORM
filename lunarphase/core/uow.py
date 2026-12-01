@@ -112,11 +112,14 @@ class UnitOfWork:
             self.deleted_objects.add(instance)
 
     def _load(self, model_cls: Type[Any], row: Dict[str, Any]) -> Any:
-        """Hydrate a row through the identity map (used by QueryBuilder)."""
-        pk = row.get(model_cls._primary_key_name)
+        """Hydrate a row dict through the identity map."""
+        return self._load_with(model_cls, row.get(model_cls._primary_key_name), lambda: model_cls.hydrate(row))
+
+    def _load_with(self, model_cls: Type[Any], pk: Any, make: Any) -> Any:
+        """Return the session's instance for ``pk``, creating it with ``make()`` if needed."""
         instance = self.identity_map.get(model_cls, pk) if pk is not None else None
         if instance is None:
-            instance = model_cls.hydrate(row)
+            instance = make()
             self.identity_map.register(instance)
         self._loaded.add(instance)
         return instance

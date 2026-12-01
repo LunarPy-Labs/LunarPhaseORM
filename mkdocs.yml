@@ -37,6 +37,7 @@ nav:
   - Core Architecture: architecture.md
   - Models & Fields: models-and-fields.md
   - Query Builder: query-builder.md
+  - Database Differences: database-differences.md
   - Relations & Auto-Batching: relations-and-batching.md
   - Unit of Work & Transactions: unit-of-work.md
   - Migrations & CLI: migrations-cli.md

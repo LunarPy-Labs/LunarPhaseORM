@@ -163,17 +163,18 @@ async def authors(engine):
 
 
 class QueryCounter:
-    """Counts SELECTs issued through engine.fetch_all."""
+    """Counts SELECTs issued through engine.fetch_all / engine.fetch_rows."""
 
     def __init__(self, engine):
         self.count = 0
-        original = engine.fetch_all
+        for method in ("fetch_all", "fetch_rows"):
+            original = getattr(engine, method)
 
-        async def counting(sql, params=()):
-            self.count += 1
-            return await original(sql, params)
+            async def counting(sql, params=(), _original=original):
+                self.count += 1
+                return await _original(sql, params)
 
-        engine.fetch_all = counting
+            setattr(engine, method, counting)
 
 
 # ---------------------------------------------------------------------------
@@ -606,6 +607,7 @@ def test_postgres_column_types_and_defaults():
     assert fields["id"]["column_ddl"] == "id SERIAL PRIMARY KEY"
     assert fields["at"]["column_ddl"] == "at TIMESTAMP"
     assert fields["active"]["column_ddl"] == "active BOOLEAN DEFAULT FALSE"
+    assert fields["meta"]["column_ddl"] == "meta JSONB"  # json has no equality operator (UNION, DISTINCT)
 
 
 # ---------------------------------------------------------------------------
@@ -680,3 +682,66 @@ async def test_postgres_insert_returns_custom_primary_key():
 def test_mysql_paramstyle_conversion():
     sql = "SELECT * FROM t WHERE a = ? AND b LIKE '50%' AND c = %s"
     assert _to_mysql_paramstyle(sql) == "SELECT * FROM t WHERE a = %s AND b LIKE '50%%' AND c = %s"
+
+
+@pytest.mark.asyncio
+async def test_sqlite_engine_falls_back_without_aiosqlite_internals(engine):
+    """SQLiteEngine runs each statement in one aiosqlite thread round trip via
+    aiosqlite's internal Connection._execute; without it, the public cursor API
+    must give the same results."""
+    from lunarphase.db.engine import _sqlite_dicts, _sqlite_lastrowid, _sqlite_rowcount, _sqlite_rows
+
+    class PublicOnly:  # exposes only aiosqlite's public execute()
+        def __init__(self, conn):
+            self._real = conn
+
+        def execute(self, sql, params=()):
+            return self._real.execute(sql, params)
+
+    conn = PublicOnly(engine._conn)
+    new_id = await SQLiteEngine._call(conn, _sqlite_lastrowid, "INSERT INTO rg_tags (code, label) VALUES (?, ?)", ("x", "X"))
+    assert isinstance(new_id, int)
+    assert await SQLiteEngine._call(conn, _sqlite_rowcount, "UPDATE rg_tags SET label = ? WHERE code = ?", ("Y", "x")) == 1
+    columns, rows = await SQLiteEngine._call(conn, _sqlite_rows, "SELECT code, label FROM rg_tags", ())
+    assert columns == ("code", "label") and [tuple(r) for r in rows] == [("x", "Y")]
+    assert await SQLiteEngine._call(conn, _sqlite_dicts, "SELECT code FROM rg_tags", ()) == [{"code": "x"}]
+
+
+def test_field_names_cannot_hide_model_methods():
+    with pytest.raises(TypeError, match="clashes with Model.first"):
+        class Person(Model):
+            __tablename__ = "rg_people"
+            first = StringField()  # would hide Model.first()
+    with pytest.raises(TypeError, match="reserved"):
+        class Snap(Model):
+            __tablename__ = "rg_snaps"
+            _snapshot = StringField()
+
+
+@pytest.mark.asyncio
+async def test_exists_does_not_count(engine, authors):
+    issued = []
+    original = engine.fetch_one
+
+    async def spy(sql, params=()):
+        issued.append(sql)
+        return await original(sql, params)
+
+    engine.fetch_one = spy
+    assert await RgAuthor.where(name="Author 1").exists() is True
+    assert await RgAuthor.where(name="nobody").exists() is False
+    assert await RgPost.query().group_by("author_id").exists() is True
+    assert all("COUNT" not in sql and sql.endswith("LIMIT 1") for sql in issued)
+
+
+def test_placeholders_inside_literals_and_comments_are_kept():
+    from lunarphase.db.engine import _to_mysql_paramstyle, _to_postgres_paramstyle
+
+    sql = "SELECT * FROM t WHERE note = 'why?' AND \"odd?col\" = ? -- really?\nAND x = ? /* ok? */"
+    assert _to_postgres_paramstyle(sql) == (
+        "SELECT * FROM t WHERE note = 'why?' AND \"odd?col\" = $1 -- really?\nAND x = $2 /* ok? */"
+    )
+    assert _to_postgres_paramstyle("SELECT 'it''s?', ?") == "SELECT 'it''s?', $1"
+    assert _to_mysql_paramstyle("SELECT * FROM t WHERE note = 'why? 50%' AND a LIKE ? AND b = %s") == (
+        "SELECT * FROM t WHERE note = 'why? 50%%' AND a LIKE %s AND b = %s"
+    )

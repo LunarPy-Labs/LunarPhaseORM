@@ -16,15 +16,18 @@
 
 ---
 
-**LunarPhaseORM** is an async-first Object-Relational Mapper built for high-throughput applications where database performance and memory efficiency matter. It combines the developer ergonomics of **Active Record** (`user.save()`) with the safety of **Data Mapper & Unit of Work**, accelerated by a native **Rust core (`PyO3`/`maturin`)**.
+**LunarPhaseORM** is an async-first Object-Relational Mapper built for high-throughput applications where database performance and memory efficiency matter. It combines the developer ergonomics of **Active Record** (`user.save()`) with the safety of **Data Mapper & Unit of Work**, plus a native **Rust extension (`PyO3`/`maturin`)** for schema diffing.
 
 ---
 
 ## ✨ Key Features
 
-- 🦀 **Rust-Powered Performance**: Offloads snapshot isolation state tracking, dirty diffing, AST compilation, and schema diffing to C-level Rust structs (`_lunarphase_rs`), drastically reducing Python RAM overhead.
-- ⚡ **N+1 Query Prevention**: Concurrent relation access (e.g. `asyncio.gather(*(a.posts for a in authors))`) is coalesced into a single `WHERE ... IN (...)` query via `asyncio` event loop micro-task flushing (`DeferredAutoBatcher`). For plain `for` loops, `with_relations()` eager-loads every relation in one query per relation.
-- 🎯 **Precise Dirty Tracking**: Computes dirty attribute diffs in Rust. Calling `await user.save()` executes SQL `UPDATE` only on modified columns, and skips database I/O completely if no fields were altered.
+- 🚀 **Measured Performance**: Several design choices keep the ORM layer thin. On SQLite, the ORM adds under 1 µs per row on top of the driver. See [BENCHMARK.md](BENCHMARK.md) for the method and the numbers.
+  - Field values are plain attributes: reading one takes about 0.03 µs, and an instance uses about 233 bytes.
+  - Each model gets a generated hydrator that reads driver rows directly.
+  - Each SQLite statement takes a single worker-thread round trip.
+- ⚡ **Zero N+1 in Loops**: Accessing a relation on one instance from a query result loads it for every instance in that result with a single `WHERE ... IN (...)` query ("sibling loading"). A plain `for author in authors: await author.posts` therefore runs 2 queries, not N+1. Concurrent access (`asyncio.gather`) is coalesced the same way, and `with_relations()` eager-loads up front.
+- 🎯 **Precise Dirty Tracking**: `await user.save()` compares the attributes with a snapshot taken at load/save time, so the `UPDATE` covers only modified columns. In-place changes such as `user.tags.append(...)` are detected too, and when nothing changed no SQL runs at all.
 - 🛡️ **Type-Safe Query Builder**: Fluent API with native Python operator overloading (`User.age > 18`) producing AST query nodes cleanly.
 - 🔄 **Unit of Work & Session Transactions**: Guarantees object identity via `IdentityMap` and provides atomic transaction blocks (`async with session.begin()`) with automatic rollback on failure.
 - 🛠 **CLI Auto-Migration System**: Automated database schema diffing and reversible DDL script generation (`lunarphase make:migration`, `migrate`, `rollback`, `status`).
@@ -127,10 +130,10 @@ if __name__ == "__main__":
 | Feature | 🌖 LunarPhaseORM | 🐍 SQLAlchemy (v2.0) | 🐢 Tortoise ORM |
 |---|---|---|---|
 | **Primary Architecture** | **Hybrid** (AR + Data Mapper) | Data Mapper | Active Record |
-| **State Storage & RAM** | **Rust Core (`_lunarphase_rs`)** | Heavy Python Object Graph | Python Dict |
+| **Instance State & RAM** | **Plain attributes + tuple snapshot (~233 B/instance)** | Heavy Python Object Graph | Python Dict |
 | **N+1 Query Resolution** | **Automatic (Zero N+1 Engine)** | Manual (`joinedload`) | Manual (`prefetch`) |
-| **Dirty Attribute Diffing** | **Rust Snapshot Isolation** | Unit of Work History | Basic re-save |
-| **SQL Query Compilation** | **Rust AST Compiler** | Python AST | PyPika |
+| **Dirty Attribute Diffing** | **Snapshot diff (changed columns only)** | Unit of Work History | Basic re-save |
+| **SQL Query Compilation** | **Expression tree, dialect-aware (SQLite / PostgreSQL / MySQL)** | Python AST | PyPika |
 | **Async Support** | Native Async First | Async Extension | Native Async |
 
 ---

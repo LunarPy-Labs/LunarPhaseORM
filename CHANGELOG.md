@@ -10,13 +10,97 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Upgraded `pyo3` from 0.22.6 to 0.30.1, which fixes RUSTSEC-2025-0020 (buffer overflow risk in `PyString::from_object`, affecting pyo3 < 0.24.1).
 
+### Performance
+
+Measured with `benchmarks/orm_benchmark.py`; see [BENCHMARK.md](BENCHMARK.md) for the method and the full table.
+
+| Operation | Before | After |
+|---|---|---|
+| Reading an attribute | ~0.27 µs | **~0.03 µs** |
+| Writing an attribute | 0.29 µs | **0.05 µs** |
+| Hydrating a row | 2.09 µs | **0.86 µs** |
+| `all()` on 20,000 rows (SQLite) | 80 ms | **41 ms** |
+| `save()` (SQLite) | 92 µs | **46 µs** |
+| `create()` (SQLite) | 81 µs | **48 µs** |
+| `where(id=...).first()` (SQLite) | 135 µs | **56 µs** |
+| Memory per instance | 911 bytes | **233 bytes** |
+
+- **Plain attributes.** Field values are stored as plain instance attributes, with a tuple snapshot for dirty tracking, instead of in a per-instance `StateTracker`.
+- **Generated hydrators.** Each model gets generated hydrators that read the driver's rows by position, without building a dict per row.
+- **One thread round trip per SQLite statement.** Previously each statement took one round trip per cursor step.
+- **Cached SQL.** INSERT, UPDATE and DELETE statements are built in Python and cached. PostgreSQL inserts return only the primary key.
+- **Faster `exists()`.** It runs `SELECT 1 ... LIMIT 1` instead of `COUNT(*)`.
+
 ### Changed
 
+- `Model` no longer uses the Rust `StateTracker`, the Python `PyStateTracker` or the Rust `QueryCompiler`.
+  - All three classes are still exported, but the internal `instance._state` attribute is gone.
+  - Field values now live in the instance `__dict__`, so `vars(user)` shows them.
+  - Row columns that are not model fields are no longer kept on the instance.
+- `repr()` shows the model's real primary-key name (e.g. `<Tag code='py'>`).
+- Defining a field whose name hides a `Model` attribute (e.g. `first = StringField()`, which would break `Model.first()`) raises `TypeError`. The names `_snapshot`, `_persisted`, `_relation_cache` and `_sibling_group` are reserved.
+- Using Python's `and`, `or` or `not` on a query condition (e.g. `where(a and b)`) raises `TypeError`. Previously one of the conditions was silently dropped.
+- `save()` and `delete()` on a stored instance that has no primary key value raise `ValueError` instead of running `... WHERE id = NULL`, which matched nothing.
+- `count()` on a query with `group_by()` or `distinct()` counts groups / distinct rows.
+- On PostgreSQL, migrations create `JSONField` columns as `JSONB` instead of `JSON`. PostgreSQL's `json` type has no equality operator, so `UNION`, `INTERSECT`, `EXCEPT`, `DISTINCT` and `GROUP BY` fail on tables that use it.
+  - JSON path queries also work on existing `json` columns.
+  - To use set operations on an existing table, convert the column: `ALTER TABLE t ALTER COLUMN c TYPE jsonb USING c::jsonb`.
+- MySQL connections set the `FOUND_ROWS` client flag, so `engine.execute()` and `query.update()` return the number of rows an `UPDATE` matched, as on SQLite and PostgreSQL. MySQL previously counted only rows whose values changed.
 - Linux wheels target manylinux2014 (glibc 2.17). Since 0.1.3 the x86_64 wheel required glibc 2.34 or newer. Older distributions (Ubuntu 20.04, Debian 11, Amazon Linux 2, RHEL 8) therefore fell back to the source distribution and needed a Rust toolchain to install.
 
 ### Added
 
+- **Query builder (roadmap phase 7):**
+  - **Conditions:**
+    - Combine conditions with `&`, `|` and `~`, or with `and_()`, `or_()` and `not_()`.
+    - `or_where()`.
+    - New operators `not_in()`, `not_like()` and `between()`.
+    - Column-to-column comparisons and arithmetic (`Post.views + 1`). `/` is true division on every database (`7 / 2` is `3.5`), and dividing by zero gives `NULL` instead of an error on PostgreSQL.
+  - **Results that do not depend on the database** (see [Database Differences](docs/database-differences.md)):
+    - `ilike()` / `not_ilike()` and `like(pattern, case_sensitive=True/False)` match with the same case rules everywhere, with `\` escaping `%` and `_`. Plain `like()` keeps each database's rules.
+    - `lower()` / `upper()` on columns and JSON paths, e.g. `User.email.lower() == "ada@example.com"`.
+    - `order_by(..., nulls="first" | "last")` on queries and set operations (emulated on SQLite and MySQL). `order_by()` also accepts expressions such as `User.name.lower()` or `Item.price / Item.weight`.
+  - **Aggregates:**
+    - `Count`, `Sum`, `Avg`, `Min` and `Max` expressions.
+    - `group_by()`, `having()`, `distinct()`, and `values()`, which returns dicts.
+    - Scalar `sum()`, `avg()`, `min()` and `max()`.
+    - Results have the same Python type on every database: `Count` is an `int`, `Avg` a full-precision `float` (MySQL would round to 4 decimals), `Sum` an `int` over integer columns, `Min` / `Max` the column's type. `values()` converts model columns as instances do (`datetime`, `bool`, decoded JSON).
+  - **Bulk writes:**
+    - `Model.bulk_create()` (multi-row `INSERT`; generated ids on PostgreSQL and SQLite 3.35+).
+    - `query.update(**values)` and `query.delete()`, which return affected row counts.
+  - **Sibling loading:** accessing a relation on one instance of a query result loads it for every instance of that result with one query and caches it on each. A plain `for author in authors: await author.posts` therefore runs 2 queries instead of N+1.
+    - Works for `HasMany`, `HasOne` and `BelongsTo`, including nested relations.
+    - Siblings are tracked with weak references.
+    - Turn it off per query with `query.sibling_loading(False)`.
+    - `instance.clear_relation_cache()` forgets cached relations.
+  - **Set operations:** `union()`, `union_all()`, `intersect()` and `except_()`.
+    - Evaluated strictly left to right on every database.
+    - Members can have their own `order_by()` / `limit()`.
+    - The result supports `order_by()`, `limit()`, `count()` and `values()`, and can be used as a subquery.
+  - **CTEs:** `query.cte("name")` with `from_cte()`, `join(cte)`, `with_cte()` and `cte.select()`.
+    - Recursive CTEs (`cte("tree", recursive=True).union_all(...)`) for trees and hierarchies.
+    - A CTE read with `from_cte()` hydrates as model instances.
+  - **JSON paths:** `Product.attrs["dims"]["w"]` and `Product.attrs["tags"][0]`.
+    - Usable in `where()`, `order_by()`, `group_by()`, `select()` / `values()` (decoded into Python values) and aggregates.
+    - Comparisons respect JSON types on SQLite, PostgreSQL and MySQL.
+    - `== None` matches both a missing key and JSON `null`.
+  - **Subqueries and raw SQL:**
+    - Subqueries in `in_()` and `not_in()`.
+    - `Raw("sql ?", value)` conditions.
+    - `Model.raw(sql, params)`.
+    - `join(on=Post.author_id == Author.id)` accepts conditions.
 - `mysql` and `postgres` extras, e.g. `pip install "lunarphase-orm[postgres]"`. The `mysql` extra also installs `cryptography`, which MySQL 8's default authentication needs without TLS. Missing-driver errors now point to these extras.
+
+- `DatabaseEngine.fetch_rows(sql, params)` returns `(column_names, rows)` with the driver's index-accessible rows. Custom engines inherit a default implementation built on `fetch_all()`.
+
+### Fixed
+
+- A JSON `null` behaved like a regular value on PostgreSQL and MySQL. It is now SQL NULL on every database, like a missing key and like SQLite already did. Before the fix:
+  - `~(Product.attrs["rank"] > 2)` matched rows whose `rank` was `null`;
+  - `GROUP BY` and `ORDER BY` separated `null` from missing keys;
+  - MySQL's `LIKE` could match the text `"null"`.
+  Found by the extended fuzz tests.
+- On PostgreSQL and MySQL, a `?` inside a string literal, quoted identifier or comment was treated as a placeholder. For example, `Raw("note = 'why?'")` became `note = 'why$1'`, which corrupted the literal and shifted the parameters.
 
 ### Removed
 
@@ -25,6 +109,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### CI
 
 - Integration tests against live MySQL 8.4 and PostgreSQL 17 servers.
+- Differential fuzz tests of the query compiler on SQLite, MySQL and PostgreSQL. They check random queries against a Python model of SQL semantics, including three-valued logic and each dialect's NULL ordering and case rules. The queries cover `WHERE`, `ORDER BY`/`LIMIT`/`OFFSET`, `GROUP BY`/`HAVING` and set operations, over int, float, text, datetime, boolean and JSON-path values, and check the Python types of results.
 - The release workflow works on current GitHub runners: Python 3.9 is no longer available on `ubuntu-latest`, and the `macos-14` image was retired.
 - Before publishing, the release workflow checks every distribution with `twine check` and installs the Linux wheel on Debian 11 for a smoke test.
 - Publishing uses PyPI trusted publishing instead of an API token.

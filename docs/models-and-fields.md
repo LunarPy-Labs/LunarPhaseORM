@@ -49,10 +49,10 @@ from lunarphase import (
 | `PrimaryKeyField` | `name=None`, `auto_increment=True` | `INTEGER PRIMARY KEY AUTOINCREMENT` | `id = PrimaryKeyField()` |
 | `StringField` | `name=None`, `nullable=True`, `default=None` | `VARCHAR(255)` | `title = StringField(nullable=False)` |
 | `IntegerField` | `name=None`, `nullable=True`, `default=None` | `INTEGER` | `views = IntegerField(default=0)` |
-| `FloatField` | `name=None`, `nullable=True`, `default=None` | `REAL` / `FLOAT` | `price = FloatField(default=0.0)` |
+| `FloatField` | `name=None`, `nullable=True`, `default=None` | `REAL` (PostgreSQL: `DOUBLE PRECISION`) | `price = FloatField(default=0.0)` |
 | `BooleanField` | `name=None`, `nullable=True`, `default=None` | `BOOLEAN` | `is_published = BooleanField(default=False)` |
-| `DateTimeField` | `name=None`, `nullable=True`, `default=None` | `DATETIME` | `created_at = DateTimeField()` |
-| `JSONField` | `name=None`, `nullable=True`, `default=None` | `JSON` / `TEXT` | `tags = JSONField(default=[])` |
+| `DateTimeField` | `name=None`, `nullable=True`, `default=None` | `DATETIME` (PostgreSQL: `TIMESTAMP`) | `created_at = DateTimeField()` |
+| `JSONField` | `name=None`, `nullable=True`, `default=None` | `JSON` (PostgreSQL: `JSONB`) | `tags = JSONField(default=[])` |
 
 ---
 
@@ -70,7 +70,7 @@ article = await Article.create(title="LunarPhaseORM Release", views=100)
 
 ### `.save() -> bool`
 
-Persists changes to the database. Uses Rust `StateTracker` to diff current attributes against initial snapshots:
+Persists changes to the database. Compares the current attributes with the snapshot taken when the instance was loaded or last saved, and updates only the changed columns:
 
 ```python
 article = Article(title="Draft Article", views=0)

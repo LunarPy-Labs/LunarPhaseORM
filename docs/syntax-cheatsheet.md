@@ -125,7 +125,7 @@ adults = await User.where(User.age >= 18).all()
 
 # --- UPDATE (Selective Dirty Field Tracking) ---
 user = await User.where(id=1).first()
-user.age = 26  # Modifies attribute in Rust StateTracker
+user.age = 26  # Plain attribute; compared with the snapshot on save()
 await user.save()  # Executes: UPDATE users SET age = 26 WHERE id = 1;
 
 # --- DELETE ---
@@ -156,6 +156,10 @@ users = await (
     .all()
 )
 
+# NULLs last on every database; sort by an expression
+users = await User.query().order_by("last_login", "desc", nulls="last").all()
+users = await User.query().order_by(User.username.lower()).all()
+
 # Counting & Existence
 total_count = await User.where(User.age >= 18).count()
 is_exists = await User.where(username="alice").exists()
@@ -183,19 +187,49 @@ users_with_posts = await User.with_relations("posts").all()
 | `User.field.like("%val%")` | `field LIKE ?` | `User.where(User.email.like("%@gmail.com"))` |
 | `User.field.is_null()` | `field IS NULL` | `User.where(User.metadata.is_null())` |
 | `User.field.is_not_null()` | `field IS NOT NULL` | `User.where(User.email.is_not_null())` |
+| `User.field.not_in([a, b])` | `field NOT IN (?, ?)` | `User.where(User.id.not_in([1, 2]))` |
+| `User.field.not_like(p)` | `field NOT LIKE ?` | `User.where(User.email.not_like("%@test.%"))` |
+| `User.field.between(a, b)` | `field BETWEEN ? AND ?` | `User.where(User.age.between(18, 30))` |
+| `User.field.ilike(p)` | case-insensitive LIKE on every database | `User.where(User.email.ilike("%@GMAIL.com"))` |
+| `User.field.like(p, case_sensitive=True)` | case-sensitive LIKE on every database | `User.where(User.code.like("AB%", case_sensitive=True))` |
+| `User.field.lower()` / `.upper()` | `LOWER(field)` / `UPPER(field)` | `User.where(User.email.lower() == "ada@example.com")` |
+| `a / b` | true division, `NULL` when `b` is 0 | `Item.where(Item.price / Item.weight > 10)` |
+| `(cond1) & (cond2)` | `cond1 AND cond2` | `User.where((User.age > 18) & (User.vip == True))` |
+| `(cond1) \| (cond2)` | `cond1 OR cond2` | `User.where((User.role == "admin") \| (User.vip == True))` |
+| `~(cond)` | `NOT (cond)` | `User.where(~(User.country == "ID"))` |
+| `User.field.in_(subquery)` | `field IN (SELECT ...)` | `User.where(User.id.in_(Order.query().select(Order.user_id)))` |
+| `Raw("sql ?", value)` | `(sql ?)` | `User.where(Raw("lower(name) = ?", "ada"))` |
+| `Product.attrs["a"]["b"] > 1` | JSON path (per dialect) | `Product.where(Product.attrs["dims"]["w"] > 100)` |
+| `q1.union(q2)` / `.union_all` / `.intersect` / `.except_` | `q1 UNION q2` | `User.where(city="Paris").union(User.where(User.age >= 18))` |
+| `q.cte("name")` + `from_cte()` / `join()` | `WITH name AS (...)` | `User.query().from_cte(User.where(User.age >= 18).cte("adults"))` |
+
+```python
+# Aggregates & grouping (values() returns dicts)
+from lunarphase import Count, Sum
+total = await Order.where(status="paid").sum(Order.total)
+rows = await Order.query().group_by(Order.user_id).having(Count() > 3).values(Order.user_id, Count())
+
+# Bulk writes
+await User.bulk_create([{"name": "Ada"}, {"name": "Bob"}])
+await Post.where(Post.id == 1).update(views=Post.views + 1)
+await Session.where(Session.expired == True).delete()
+```
 
 ---
 
 ## 7. Relationships & Auto-Batching
 
 ```python
-# Accessing HasMany relationship (Lazy loaded via DeferredAutoBatcher micro-task)
+# Accessing HasMany relationship (lazy loaded)
 author = await Author.where(id=1).first()
 posts = await author.posts
 
-# Concurrent accesses are batched into ONE "WHERE author_id IN (...)" query
+# Sibling loading: a plain loop runs ONE "WHERE author_id IN (...)" query in total
 authors = await Author.all()
-posts_per_author = await asyncio.gather(*(a.posts for a in authors))
+for a in authors:
+    posts = await a.posts          # loaded for all authors on the first access, then cached
+a.clear_relation_cache("posts")   # forget cached relations to re-query
+authors = await Author.query().sibling_loading(False).all()   # opt out
 
 # Accessing BelongsTo relationship
 post = await Post.where(id=10).first()

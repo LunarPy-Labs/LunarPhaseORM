@@ -24,7 +24,7 @@ May - Jun               Jul - Aug           Sep - Oct           Nov - Dec       
 | Phase | Core Module | Deliverables & Features | Timeline / Target Status |
 |---|---|---|---|
 | **Phase 1** | **Core Descriptors & AST** | Metaclass parsing (`ModelBase`), `FieldDescriptor`, operator overloading (`==`, `!=`, `>`, `<`, `in_`, `like`, etc.), AST Query Compiler for SQLite. | ✅ **SELESAI** *(Start: Mei 2026 - Done: Juni 2026)* |
-| **Phase 2** | **Async Drivers & Query Chaining** | Multi-driver engine abstraction (`aiosqlite`, `asyncpg`, `aiomysql`), fluent query chaining API (`where()`, `or_where()`, `limit()`, `offset()`, `order_by()`, `count()`, `exists()`, `paginate()`). | ✅ **SELESAI** *(Start: Juni 2026 - Done: Juli 2026)* |
+| **Phase 2** | **Async Drivers & Query Chaining** | Multi-driver engine abstraction (`aiosqlite`, `asyncpg`, `aiomysql`), fluent query chaining API (`where()`, `or_where()` *(delivered in v0.3.0)*, `limit()`, `offset()`, `order_by()`, `count()`, `exists()`, `paginate()`). | ✅ **SELESAI** *(Start: Juni 2026 - Done: Juli 2026)* |
 | **Phase 3** | **Auto-Batching & Relations** | N+1 Query Resolver via `DeferredAutoBatcher` micro-task event loop flushing (`loop.call_soon()`), relational descriptors `HasMany`, `BelongsTo`, `HasOne`, and eager loading (`with_relations()`). | ✅ **SELESAI** *(Start: Juli 2026 - Done: Juli 2026)* |
 | **Phase 4** | **Dirty Tracking & Unit of Work** | Rust-accelerated `StateTracker` Snapshot Isolation diffing, precise `UPDATE` execution (modifying only dirty columns), `IdentityMap`, and atomic `UnitOfWork` session transaction manager with automatic rollback. | ✅ **SELESAI** *(Start: Juli 2026 - Done: Agustus 2026)* |
 | **Phase 5** | **CLI Auto-Migration System** | Real-time Python Model AST vs Database Schema comparison via Rust `SchemaDiffEngine`, auto-generating reversible `upgrade()` and `downgrade()` DDL scripts, and terminal CLI tool (`lunarphase`). | ✅ **SELESAI** *(Start: Agustus 2026 - Done: Agustus 2026)* |
@@ -41,9 +41,14 @@ May - Jun               Jul - Aug           Sep - Oct           Nov - Dec       
 
 ### 🔷 Phase 7: Advanced Query Operators & JSON Aggregations (v0.3.0)
 - **Target Timeline**: November 2026 – Desember 2026 *(1 - 1.5 Bulan)*
-- [ ] Complex SQL constructs: `GROUP BY`, `HAVING`, `UNION`, `INTERSECT`, and CTEs (`WITH` clauses).
-- [ ] JSON path query operators (`JSON_EXTRACT`, JSON arrow `->` operators) in Rust query compiler.
-- [ ] Subqueries and raw SQL expression blending.
+- **Status**: ✅ Done (pending release as v0.3.0)
+- [x] Boolean logic: `OR` / `NOT` and grouping (`|`, `&`, `~`, `or_where()`, `and_()` / `or_()` / `not_()`).
+- [x] Aggregations: `GROUP BY`, `HAVING`, `DISTINCT`, `COUNT` / `SUM` / `AVG` / `MIN` / `MAX`, `values()`.
+- [x] Bulk writes: `bulk_create()`, `query.update()`, `query.delete()`.
+- [x] Subqueries and raw SQL expression blending (`in_(subquery)`, `Raw(...)`, `Model.raw()`).
+- [x] Automatic batching of relation access in sequential loops ("sibling loading").
+- [x] `UNION` / `UNION ALL` / `INTERSECT` / `EXCEPT`, and CTEs (`WITH`, including `WITH RECURSIVE`).
+- [x] JSON path query operators (`json_extract` / `jsonb #>` / `JSON_EXTRACT`, per dialect).
 
 ### 🔷 Phase 8: Web Framework Integrations & Middlewares (v0.4.0)
 - **Target Timeline**: Januari 2027 *(1 Bulan)*
