@@ -115,6 +115,14 @@ Measured with `benchmarks/orm_benchmark.py`; see [BENCHMARK.md](BENCHMARK.md) fo
   - A failed commit is answered by the app's error handling, so a handler registered for the exception can choose the status. Sanic would otherwise only log errors from response middleware and send the original response.
   - The engine is connected and disconnected with the server, in every worker.
 - `get_or_404(Model, pk)` for FastAPI, Litestar and Sanic.
+- **Migrations detect changed columns** (type, nullability, default) and alter them: `ALTER COLUMN` on PostgreSQL, `MODIFY COLUMN` on MySQL. Downgrades restore the previous definition.
+  - Types are compared in a normalized form per database (on SQLite by type affinity), so tables created by migrations or by hand with equivalent types report no changes.
+  - Defaults that are SQL expressions (`CURRENT_TIMESTAMP`, `nextval(...)`) are left alone.
+  - A `NOT NULL` column without a default is first added as nullable to keep existing rows; the next migration makes it `NOT NULL` once the values are filled in.
+  - **SQLite table rebuilds:** SQLite has no `ALTER COLUMN`, so these changes, and changed foreign keys, rebuild the table with SQLite's documented procedure. The rebuild keeps rows, the model's indexes and hand-made indexes.
+    - Migration files list the rebuilt tables in `SQLITE_REBUILT_TABLES`. `migrate` / `rollback` turn foreign keys off outside the transaction, so dropping the old table cannot fire other tables' `ON DELETE CASCADE`, and run `PRAGMA foreign_key_check` before committing.
+    - Tables used by triggers or views are not rebuilt; a `MigrationWarning` says so.
+  - `MigrationDiff.generate_plan()` returns the statements together with the rebuilt tables.
 - **Indexes and unique columns:** `unique=True` / `index=True` on fields and `__indexes__ = [Index("a", "b", unique=True), ...]` for composite indexes. Migrations create, drop and recreate them, also on existing tables and on SQLite.
   - Existing indexes are read back from the database, so a repeated `make:migration` finds nothing.
   - Only `ix_` / `uq_` indexes and names declared in models are managed; indexes created by hand are left alone.
@@ -139,7 +147,7 @@ Measured with `benchmarks/orm_benchmark.py`; see [BENCHMARK.md](BENCHMARK.md) fo
 - **Foreign key constraints:** `ForeignKeyField(Target, on_delete="CASCADE" | "SET NULL" | "RESTRICT" | "NO ACTION")` is a column holding another model's primary key. Migrations create a `FOREIGN KEY` constraint for it, so the database rejects references to missing rows and applies `ON DELETE` on SQLite, PostgreSQL and MySQL.
   - PostgreSQL and MySQL: `ALTER TABLE ... ADD CONSTRAINT` after the tables are created. Models can be listed in any order and can reference each other in cycles. MySQL ignores `REFERENCES` written in a column definition, so a separate constraint is required there.
   - SQLite: the reference is part of the column definition, because SQLite cannot add constraints later.
-  - Migrations read the existing constraints from the database. They add, change (drop + add) or drop them as the models change, and running `make:migration` again finds nothing to do. SQLite cannot change the constraint of an existing column without rebuilding the table, so a `MigrationWarning` explains what was left out.
+  - Migrations read the existing constraints from the database. They add, change (drop + add) or drop them as the models change, and running `make:migration` again finds nothing to do. On SQLite, changing the constraint of an existing column rebuilds the table (see below).
   - `BelongsTo`, `HasMany` and `HasOne` find the `ForeignKeyField` that points at the related model when `foreign_key=` is omitted, and raise a clear error when there are several.
   - `Model.to_pydantic()` types the column like the referenced key.
 - `mysql` and `postgres` extras, e.g. `pip install "lunarphase-orm[postgres]"`. The `mysql` extra also installs `cryptography`, which MySQL 8's default authentication needs without TLS. Missing-driver errors now point to these extras.
@@ -148,6 +156,7 @@ Measured with `benchmarks/orm_benchmark.py`; see [BENCHMARK.md](BENCHMARK.md) fo
 
 ### Fixed
 
+- On MySQL, a string default containing a backslash was written without escaping it, so the column's default differed from the model's (MySQL treats `\` as an escape character in string literals).
 - `UnitOfWork.commit()` stopped tracking loaded instances although they stayed in the identity map. A change made after a commit inside `async with uow.begin():` was therefore silently lost when the block ended. Instances now stay tracked after `commit()` and `rollback()`, and instances inserted by a commit are tracked too.
 - A JSON `null` behaved like a regular value on PostgreSQL and MySQL. It is now SQL NULL on every database, like a missing key and like SQLite already did. Before the fix:
   - `~(Product.attrs["rank"] > 2)` matched rows whose `rank` was `null`;

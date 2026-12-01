@@ -101,7 +101,10 @@ def render_default(field: FieldDescriptor, dialect: str) -> Optional[str]:
     if isinstance(default, float):
         return repr(default) if math.isfinite(default) else None
     if isinstance(default, str):
-        return "'" + default.replace("'", "''") + "'"
+        text = default.replace("'", "''")
+        if dialect == "mysql":
+            text = text.replace("\\", "\\\\")  # a backslash starts an escape in MySQL literals
+        return "'" + text + "'"
     return None
 
 

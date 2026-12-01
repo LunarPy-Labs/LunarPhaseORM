@@ -268,18 +268,18 @@ class FkArticlePlain(Model):
 @pytest.mark.asyncio
 async def test_changing_and_removing_a_foreign_key(engine):
     await migrate([FkAuthor, FkArticleCascade])
-
-    if engine.dialect == "sqlite":
-        # Needs a table rebuild: no SQL, a warning instead.
-        for model in (FkArticleRestrict, FkArticlePlain):
-            with pytest.warns(MigrationWarning, match="SQLite cannot"):
-                assert await MigrationDiff.generate_diff([FkAuthor, model]) == ([], [])
-        return
+    ada = await FkAuthor.create(name="Ada")
+    await FkArticleCascade.create(title="kept", author_id=ada.id)
 
     upgrade, downgrade = await migrate([FkAuthor, FkArticleRestrict])
-    assert len(upgrade) == 2  # drop the old constraint, add the new one
+    if engine.dialect == "sqlite":  # no ALTER for constraints: the table is rebuilt
+        assert any(sql.startswith("CREATE TABLE _lunarphase_new_fk_articles") for sql in upgrade)
+    else:
+        assert len(upgrade) == 2  # drop the old constraint, add the new one
     assert await foreign_keys("fk_articles") == {"author_id": ("fk_authors", "id", "RESTRICT")}
     assert await MigrationDiff.generate_diff([FkAuthor, FkArticleRestrict]) == ([], [])
+    assert [a.title for a in await FkArticleRestrict.all()] == ["kept"]
+    await assert_rejected(ada.delete())  # RESTRICT now
     await run(downgrade)
     assert await foreign_keys("fk_articles") == {"author_id": ("fk_authors", "id", "CASCADE")}
 
@@ -287,6 +287,7 @@ async def test_changing_and_removing_a_foreign_key(engine):
     assert await foreign_keys("fk_articles") == {}
     await run(downgrade)
     assert await foreign_keys("fk_articles") == {"author_id": ("fk_authors", "id", "CASCADE")}
+    assert [a.title for a in await FkArticleCascade.all()] == ["kept"]
 
 
 @pytest.mark.asyncio

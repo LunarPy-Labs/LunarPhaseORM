@@ -60,13 +60,13 @@ May - Jun               Jul - Aug           Sep - Oct           Nov - Dec       
 
 ### 🔷 Phase 9: Production Readiness (v1.0.0 STABLE)
 - **Target Timeline**: Februari 2027 – Maret 2027 *(1 - 1.5 Bulan)*
-- **Status**: 🚧 In progress (priority 1)
+- **Status**: 🚧 In progress (priority 1 done)
 - The original plan (SIMD JSON and zero-copy row parsing in Rust) was dropped. Rows arrive from the Python drivers (asyncpg, aiomysql, aiosqlite) as Python objects, so there is no binary row data for Rust to parse. The benchmarks also showed that crossing the Python/Rust boundary costs more than the ORM-level work it would speed up (see BENCHMARK.md). Phase 9 instead completes the features a 1.0 release needs.
 - **Priority 1:**
-  - [ ] `unique=True` / `index=True` on fields and composite indexes (`__indexes__`), created and dropped by migrations.
-  - [ ] Migrations detect changed columns (type, nullability, default): `ALTER COLUMN` on PostgreSQL, `MODIFY COLUMN` on MySQL, a safe table rebuild on SQLite.
-  - [ ] SQL logging: `create_engine(url, echo=True)` and the `lunarphase.sql` logger.
-  - [ ] `py.typed` and type hints for editors and type checkers.
+  - [x] `unique=True` / `index=True` on fields and composite indexes (`__indexes__`), created and dropped by migrations.
+  - [x] Migrations detect changed columns (type, nullability, default): `ALTER COLUMN` on PostgreSQL, `MODIFY COLUMN` on MySQL, a safe table rebuild on SQLite.
+  - [x] SQL logging: `create_engine(url, echo=True)` and the `lunarphase.sql` logger.
+  - [x] `py.typed` and type hints for editors and type checkers.
 - **Priority 2:**
   - [ ] Seeders and factories (`make:seeder`, `db:seed`).
   - [ ] Model hooks (`before_save`, `after_delete`, ...) and soft deletes.

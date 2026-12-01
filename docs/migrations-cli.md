@@ -166,13 +166,13 @@ Every `lunarphase migrate` run records the migrations it applies as one **batch*
 |---|---|---|
 | New table | `REFERENCES ...` in the column definition | `ALTER TABLE ... ADD CONSTRAINT fk_<table>_<column> ...` after all tables are created |
 | New `ForeignKeyField` column | `ADD COLUMN ... REFERENCES ...` | `ADD COLUMN`, then `ADD CONSTRAINT` |
-| `on_delete` or target changed | warning, not generated | `DROP` the old constraint, `ADD` the new one |
-| Column no longer a `ForeignKeyField` | warning, not generated | `DROP CONSTRAINT` (`DROP FOREIGN KEY` on MySQL) |
+| `on_delete` or target changed | the table is [rebuilt](#sqlite-table-rebuilds) | `DROP` the old constraint, `ADD` the new one |
+| Column no longer a `ForeignKeyField` | the table is rebuilt | `DROP CONSTRAINT` (`DROP FOREIGN KEY` on MySQL) |
 | Column dropped | dropped with its constraint | constraint dropped first, then the column |
 
 - Models may be passed in any order and may reference each other in a cycle. Referenced tables are created first, and the downgrade drops the constraints before the tables.
 - Running `make:migration` again after `migrate` finds no changes: existing constraints are read from the database (`PRAGMA foreign_key_list`, `pg_constraint`, `information_schema`).
-- **SQLite** cannot add, change or remove the constraint of an existing column without rebuilding the table. The generator then emits a `MigrationWarning` and leaves the change out. To apply such a change, rebuild the table yourself with [SQLite's procedure](https://www.sqlite.org/lang_altertable.html#otheralter), outside `lunarphase migrate`. The rebuild needs foreign keys turned off, which is impossible inside a migration because each one runs in a transaction. With foreign keys on, dropping the old table fires the `ON DELETE` actions of other tables, so for example `CASCADE` would delete their rows.
+- **SQLite** has no `ALTER` for constraints, so changing or removing the constraint of an existing column [rebuilds the table](#sqlite-table-rebuilds).
 - Constraint names are `fk_<table>_<column>`, shortened with a hash past 60 characters.
 
 ---
@@ -191,4 +191,54 @@ Every `lunarphase migrate` run records the migrations it applies as one **batch*
 - Only indexes named `ix_...` / `uq_...` or named in the model are managed. Others are never dropped.
 - The downgrade restores dropped indexes and drops created ones.
 - Creating a `UNIQUE` index fails when the table already holds duplicates. Clean them up first.
+
+---
+
+## 5. Changed Columns
+
+`make:migration` compares every column with the model: its type, whether it is nullable, and its default. Changed columns are altered:
+
+| Database | Statement |
+|---|---|
+| PostgreSQL | `ALTER TABLE t ALTER COLUMN c TYPE ... USING c::...`, `SET` / `DROP NOT NULL`, `SET` / `DROP DEFAULT` |
+| MySQL | `ALTER TABLE t MODIFY COLUMN c <full definition>` |
+| SQLite | the table is [rebuilt](#sqlite-table-rebuilds) |
+
+```python
+class Item(Model):
+    name = StringField(nullable=False)   # was StringField()            -> SET NOT NULL
+    qty = IntegerField(default=5)        # was IntegerField(default=0)  -> SET DEFAULT 5
+    price = IntegerField()               # was FloatField()             -> TYPE INTEGER
+```
+
+- Types are compared per database in a normalized form (`int(11)` = `INTEGER`, `character varying(255)` = `VARCHAR(255)`, and on SQLite only the [type affinity](https://www.sqlite.org/datatype3.html#type_affinity)), so columns created by migrations, or by hand with equivalent types, are never reported as changed.
+- Defaults that are SQL expressions, such as `CURRENT_TIMESTAMP` or `nextval(...)`, are left alone. Callable and JSON defaults are applied by Python on insert, so they have no database default.
+- Primary keys are not changed.
+- The downgrade restores the previous type, nullability and default.
+- A type change converts the stored values, which fails when they do not fit (text that is not a number, for example).
+
+### Adding a NOT NULL column to a table with rows
+
+A `NOT NULL` column without a default cannot be added to a table that already has rows, so it is added as nullable first. The next `make:migration` then makes it `NOT NULL`:
+
+1. `make:migration` + `migrate`: the column exists, the old rows hold `NULL`.
+2. Fill in the values (a data migration or an `UPDATE`).
+3. `make:migration` + `migrate`: `SET NOT NULL`. While `NULL`s remain, this migration fails without changing anything.
+
+Giving the field a `default=` avoids the second step.
+
+### SQLite table rebuilds
+
+SQLite can only add or drop columns, so other changes (a changed type, nullability or default, a changed foreign key) rebuild the table, following [SQLite's procedure](https://www.sqlite.org/lang_altertable.html#otheralter):
+
+1. create the new table with the model's columns;
+2. copy the rows;
+3. drop the old table and rename the new one;
+4. create the indexes again, the model's and any created by hand.
+
+- With foreign keys on, dropping the old table would fire the `ON DELETE` actions of the tables that reference it, so `CASCADE` would delete their rows. A migration that rebuilds tables lists them in `SQLITE_REBUILT_TABLES`. `lunarphase migrate` and `rollback` then turn foreign keys off before the transaction (SQLite ignores the setting inside one) and turn them back on afterwards.
+- Before committing, `PRAGMA foreign_key_check` checks the rebuilt tables. Rows pointing at missing parents (for example after adding a foreign key) make the migration fail, and nothing is changed.
+- The downgrade rebuilds the table again from its original `CREATE TABLE` statement.
+- Tables used by triggers or views are not rebuilt. A `MigrationWarning` says what was left out.
+- `MigrationDiff.generate_diff()` wraps such statements in `PRAGMA foreign_keys = OFF / ON`. That only works when they run one by one outside a transaction, so prefer `lunarphase migrate`.
 

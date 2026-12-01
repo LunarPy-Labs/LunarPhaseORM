@@ -234,8 +234,15 @@ async def test_alter_table_migration_runs_on_server(db):
     assert [s.split()[3:5] for s in upgrade] == [["ADD", "COLUMN"], ["ADD", "COLUMN"], ["DROP", "COLUMN"]]
     for sql in upgrade:
         await db.execute(sql)
+    # `note` is NOT NULL without a default, so it was added as nullable (the
+    # existing row has no value); the next migration makes it NOT NULL.
+    second, undo_second = await MigrationDiff.generate_diff([LvAlter])
+    assert len(second) == 1 and "note" in second[0] and "NOT NULL" in second[0]
+    await db.execute("UPDATE lv_alter SET note = 'filled'")
+    for sql in second:
+        await db.execute(sql)
     assert (await MigrationDiff.generate_diff([LvAlter]))[0] == []
-    for sql in downgrade:
+    for sql in undo_second + downgrade:
         await db.execute(sql)
 
 

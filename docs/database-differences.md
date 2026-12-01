@@ -67,7 +67,8 @@ SQLite's `lower()` / `upper()` and case-insensitive `LIKE` only fold ASCII lette
 
 ### Other differences
 
-- **Foreign keys** (`ForeignKeyField`) are enforced on all three. SQLite cannot add, change or remove the constraint of an existing column without rebuilding the table, so migrations warn instead (see [Migrations](migrations-cli.md#3-foreign-keys-in-migrations)).
+- **Foreign keys** (`ForeignKeyField`) are enforced on all three.
+- **Changing columns:** PostgreSQL uses `ALTER COLUMN` and MySQL `MODIFY COLUMN`. SQLite has neither, so migrations rebuild the table, with foreign keys off (see [Migrations](migrations-cli.md#sqlite-table-rebuilds)).
 - **Generated keys in `bulk_create()`**: set on PostgreSQL and SQLite 3.35+, not on MySQL (the instances keep `None`).
 - **`INTERSECT` / `EXCEPT`** need MySQL 8.0.31 or newer.
 - **Column types** used by migrations: `FloatField` is `REAL` (8 bytes on SQLite and MySQL) and `DOUBLE PRECISION` on PostgreSQL; `DateTimeField` is ISO-8601 text on SQLite, `TIMESTAMP` on PostgreSQL and `DATETIME` on MySQL; `JSONField` is `JSONB` on PostgreSQL.

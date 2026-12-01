@@ -2,7 +2,8 @@ import importlib.util
 import os
 import re
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from contextlib import asynccontextmanager
+from typing import Any, AsyncIterator, Dict, List, Optional, Sequence, Tuple
 
 from lunarphase.db.engine import get_engine
 from lunarphase.migrations.diff import MigrationDiff
@@ -16,6 +17,10 @@ TEMPLATE = '''"""
 Migration generated automatically by LunarPhaseORM
 Timestamp: {timestamp}
 """
+
+# SQLite tables this migration rebuilds; `lunarphase migrate` runs it with
+# foreign keys off and checks these tables before committing.
+SQLITE_REBUILT_TABLES = {rebuilt_tables!r}
 
 async def upgrade(engine):
     sql_statements = {upgrade_sql!r}
@@ -116,7 +121,8 @@ class MigrationRunner:
 
     async def make_migration(self, name: str, models: list) -> Optional[str]:
         safe_name = _safe_migration_name(name)
-        upgrade_sql, downgrade_sql = await MigrationDiff.generate_diff(models)
+        plan = await MigrationDiff.generate_plan(models)
+        upgrade_sql, downgrade_sql = plan.upgrade, plan.downgrade
         if not upgrade_sql:
             print("No schema changes detected.")
             return None
@@ -130,6 +136,7 @@ class MigrationRunner:
             timestamp=timestamp,
             upgrade_sql=upgrade_sql,
             downgrade_sql=downgrade_sql,
+            rebuilt_tables=list(plan.sqlite_rebuilt_tables),
         )
 
         with open(filepath, "w") as f:
@@ -160,13 +167,16 @@ class MigrationRunner:
         for fname in pending:
             print(f"Applying migration: {fname}")
             mod = self._load(fname)
+            rebuilt = getattr(mod, "SQLITE_REBUILT_TABLES", ())
             # Schema change and bookkeeping succeed or fail together.
             # (MySQL commits DDL implicitly, so there it is best effort.)
-            async with engine.transaction():
-                await mod.upgrade(engine)
-                await engine.execute(
-                    f"INSERT INTO {MIGRATIONS_TABLE} (name, batch) VALUES (?, ?);", (fname, batch)
-                )
+            async with _sqlite_foreign_keys_off(engine, rebuilt):
+                async with engine.transaction():
+                    await mod.upgrade(engine)
+                    await _check_foreign_keys(engine, rebuilt)
+                    await engine.execute(
+                        f"INSERT INTO {MIGRATIONS_TABLE} (name, batch) VALUES (?, ?);", (fname, batch)
+                    )
             print(f"Successfully applied: {fname} (batch {batch})")
             if step:
                 batch += 1
@@ -222,9 +232,12 @@ class MigrationRunner:
             fname = row["name"]
             print(f"Rolling back migration: {fname}")
             mod = self._load(fname)
-            async with engine.transaction():
-                await mod.downgrade(engine)
-                await engine.execute(f"DELETE FROM {MIGRATIONS_TABLE} WHERE id = ?;", (row["id"],))
+            rebuilt = getattr(mod, "SQLITE_REBUILT_TABLES", ())
+            async with _sqlite_foreign_keys_off(engine, rebuilt):
+                async with engine.transaction():
+                    await mod.downgrade(engine)
+                    await _check_foreign_keys(engine, rebuilt)
+                    await engine.execute(f"DELETE FROM {MIGRATIONS_TABLE} WHERE id = ?;", (row["id"],))
             print(f"Successfully rolled back: {fname}")
         return [r["name"] for r in rows]
 
@@ -274,3 +287,33 @@ class MigrationRunner:
 
 def _quote(identifier: str, quote: str) -> str:
     return quote + identifier.replace(quote, quote * 2) + quote
+
+
+@asynccontextmanager
+async def _sqlite_foreign_keys_off(engine: Any, rebuilt_tables: Sequence[str]) -> AsyncIterator[None]:
+    """Foreign keys off around a migration that rebuilds SQLite tables.
+
+    SQLite ignores ``PRAGMA foreign_keys`` inside a transaction, so this runs
+    before BEGIN. With foreign keys on, dropping the old table would fire the
+    ON DELETE actions of the tables that reference it.
+    """
+    if not rebuilt_tables or engine.dialect != "sqlite":
+        yield
+        return
+    await engine.execute("PRAGMA foreign_keys = OFF;")
+    try:
+        yield
+    finally:
+        await engine.execute("PRAGMA foreign_keys = ON;")
+
+
+async def _check_foreign_keys(engine: Any, rebuilt_tables: Sequence[str]) -> None:
+    """Fail (and roll back) when a rebuilt table has rows pointing at missing parents."""
+    if not rebuilt_tables or engine.dialect != "sqlite":
+        return
+    for table in rebuilt_tables:
+        bad = await engine.fetch_all(f'PRAGMA foreign_key_check("{table}");')
+        if bad:
+            raise RuntimeError(
+                f"{table}: {len(bad)} row(s) reference missing rows in {bad[0]['parent']}; nothing was changed"
+            )
