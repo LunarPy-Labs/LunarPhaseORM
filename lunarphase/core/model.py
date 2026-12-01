@@ -5,6 +5,7 @@ import keyword
 import sqlite3
 import weakref
 from functools import lru_cache
+from itertools import repeat
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple, Type, TypeVar, Union, cast
 
 from lunarphase._rust import rust_attr
@@ -38,6 +39,7 @@ class _Missing:
 _MISSING = _Missing()
 # Values of these exact types are immutable and can be shared by a snapshot.
 _IMMUTABLE_TYPES = frozenset({type(None), bool, int, float, complex, str, bytes, _Missing})
+_MISSING_FOREVER = repeat(_MISSING)  # dict.get default for map() over field names
 _RESERVED_NAMES = frozenset({"_snapshot", "_persisted", "_relation_cache", "_sibling_group"})
 
 
@@ -269,6 +271,13 @@ class Model(metaclass=ModelBase):
 
     @property
     def is_dirty(self) -> bool:
+        # Fast path, run for every tracked instance on commit: tuple equality
+        # checks identity first, then ==, like _differs().
+        try:
+            if tuple(map(self.__dict__.get, self._field_names, _MISSING_FOREVER)) == self._snapshot:
+                return False
+        except Exception:
+            pass  # e.g. numpy arrays: compare field by field below
         get = self.__dict__.get
         for name, old in zip(self._field_names, self._snapshot):
             new = get(name, _MISSING)
@@ -331,10 +340,7 @@ class Model(metaclass=ModelBase):
 
         # Inside a Unit of Work: one instance per primary key (identity map).
         pk_pos = columns.index(cls._primary_key_name) if cls._primary_key_name in columns else None
-        instances = [
-            uow._load_with(cls, row[pk_pos] if pk_pos is not None else None, lambda row=row: hydrate(row, None, None))
-            for row in rows
-        ]
+        instances = uow._load_rows(cls, rows, pk_pos, hydrate)
         if siblings:
             attach_siblings(instances, dedupe=True)
         return instances

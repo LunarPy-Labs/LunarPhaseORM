@@ -1,6 +1,6 @@
 import contextvars
 from collections.abc import MutableSet
-from typing import Any, Dict, Iterator, Optional, Tuple, Type
+from typing import Any, Dict, Iterator, List, Optional, Tuple, Type
 
 from lunarphase.db.engine import DatabaseEngine, get_engine
 
@@ -124,16 +124,41 @@ class UnitOfWork:
         self._loaded.add(instance)
         return instance
 
+    def _load_rows(self, model_cls: Type[Any], rows: Any, pk_pos: Optional[int], hydrate: Any) -> List[Any]:
+        """``_load_with`` for many driver rows: the session's instance for each
+        row's primary key (at ``pk_pos``), hydrating the rows not seen yet."""
+        identities = self.identity_map._map
+        tracked = self._loaded._items
+        pk_name = model_cls._primary_key_name
+        instances = []
+        append = instances.append
+        for row in rows:
+            pk = row[pk_pos] if pk_pos is not None else None
+            instance = identities.get((model_cls, pk)) if pk is not None else None
+            if instance is None:
+                instance = hydrate(row, None, None)
+                key = instance.__dict__.get(pk_name)
+                if key is not None:
+                    identities[(model_cls, key)] = instance
+            tracked[instance] = None
+            append(instance)
+        return instances
+
     async def commit(self):
-        """Flushes all changes atomically."""
+        """Flushes all changes atomically.
+
+        Instances stay tracked afterwards: changes made after a commit are
+        written by the next one (or discarded by ``rollback()``).
+        """
         engine = self.engine
         new = list(self.new_objects)
         deleted = list(self.deleted_objects)
         skip = set(map(id, new)) | set(map(id, deleted))
-        dirty = [
-            obj for obj in dict.fromkeys([*self.dirty_objects, *self._loaded])
-            if id(obj) not in skip and obj.is_dirty
-        ]
+        candidates = dict.fromkeys([*self.dirty_objects, *self._loaded]) if self.dirty_objects else self._loaded
+        dirty = [obj for obj in candidates if obj.is_dirty and id(obj) not in skip]
+        if not (new or dirty or deleted):
+            self._clear_registrations()  # nothing to write: no BEGIN / COMMIT round trips
+            return
 
         mementos = [(obj, obj._memento()) for obj in (*new, *dirty, *deleted)]
         try:
@@ -153,19 +178,27 @@ class UnitOfWork:
 
         for obj in new:
             self.identity_map.register(obj)
+            self._loaded.add(obj)
         for obj in deleted:
             self.identity_map.remove(obj)
-        self.clear()
+            self._loaded.discard(obj)
+        self._clear_registrations()
 
     async def rollback(self):
         """Discards pending registrations and reverts unsaved changes on
-        tracked (registered dirty or loaded) instances."""
+        tracked (registered dirty or loaded) instances, which stay tracked."""
         for obj in dict.fromkeys([*self.dirty_objects, *self._loaded]):
             if obj._persisted:
                 obj.discard_changes()
-        self.clear()
+        self._clear_registrations()
+
+    def _clear_registrations(self) -> None:
+        self.new_objects.clear()
+        self.dirty_objects.clear()
+        self.deleted_objects.clear()
 
     def clear(self):
+        """Forget every registration and stop tracking loaded instances."""
         self.new_objects.clear()
         self.dirty_objects.clear()
         self.deleted_objects.clear()

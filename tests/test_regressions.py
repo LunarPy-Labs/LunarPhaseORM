@@ -745,3 +745,36 @@ def test_placeholders_inside_literals_and_comments_are_kept():
     assert _to_mysql_paramstyle("SELECT * FROM t WHERE note = 'why? 50%' AND a LIKE ? AND b = %s") == (
         "SELECT * FROM t WHERE note = 'why? 50%%' AND a LIKE %s AND b = %s"
     )
+
+
+@pytest.mark.asyncio
+async def test_changes_after_a_commit_are_saved_by_the_next_commit(engine, authors):
+    # Used to be lost silently: commit() stopped tracking loaded instances
+    # while they stayed in the identity map.
+    uow = UnitOfWork()
+    async with uow.begin():
+        author = await RgAuthor.where(name="Author 0").first()
+        author.name = "first"
+        await uow.commit()
+        author.name = "second"  # saved when the block ends
+
+        created = RgAuthor(name="new")
+        uow.register_new(created)
+        await uow.commit()
+        created.name = "renamed"  # an inserted instance is tracked too
+
+        gone = await RgAuthor.where(name="Author 1").first()
+        uow.register_deleted(gone)
+        await uow.commit()
+        gone.name = "ghost"  # deleted: no longer tracked, nothing re-inserted
+    names = sorted(a.name for a in await RgAuthor.all())
+    assert names == ["Author 2", "renamed", "second"]
+
+    async with uow.begin():
+        author = await RgAuthor.where(name="second").first()
+        author.name = "third"
+        await uow.commit()
+        author.name = "discarded"
+        await uow.rollback()  # reverts to the last committed value
+        assert author.name == "third" and not author.is_dirty
+    assert await RgAuthor.where(name="third").exists()

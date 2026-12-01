@@ -30,6 +30,7 @@ Measured with `benchmarks/orm_benchmark.py`; see [BENCHMARK.md](BENCHMARK.md) fo
 - **One thread round trip per SQLite statement.** Previously each statement took one round trip per cursor step.
 - **Cached SQL.** INSERT, UPDATE and DELETE statements are built in Python and cached. PostgreSQL inserts return only the primary key.
 - **Faster `exists()`.** It runs `SELECT 1 ... LIMIT 1` instead of `COUNT(*)`.
+- **Cheaper Unit of Work.** `commit()` with nothing to write opens no transaction (previously a `BEGIN` / `COMMIT` round trip). Loading rows through the identity map adds about half as much time as before, and checking tracked instances for changes is about 1.5× faster.
 
 ### Changed
 
@@ -101,6 +102,7 @@ Measured with `benchmarks/orm_benchmark.py`; see [BENCHMARK.md](BENCHMARK.md) fo
 
 ### Fixed
 
+- `UnitOfWork.commit()` stopped tracking loaded instances although they stayed in the identity map. A change made after a commit inside `async with uow.begin():` was therefore silently lost when the block ended. Instances now stay tracked after `commit()` and `rollback()`, and instances inserted by a commit are tracked too.
 - A JSON `null` behaved like a regular value on PostgreSQL and MySQL. It is now SQL NULL on every database, like a missing key and like SQLite already did. Before the fix:
   - `~(Product.attrs["rank"] > 2)` matched rows whose `rank` was `null`;
   - `GROUP BY` and `ORDER BY` separated `null` from missing keys;
