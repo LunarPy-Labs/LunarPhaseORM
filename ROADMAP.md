@@ -58,11 +58,23 @@ May - Jun               Jul - Aug           Sep - Oct           Nov - Dec       
 - [x] Integrations for **Litestar** (`LunarPhasePlugin`) and **Sanic** (`setup(app)`).
 - [x] Pydantic v2 automatic schema generation from `Model` classes (`Model.to_pydantic()`).
 
-### 🔷 Phase 9: High-Scale SIMD Acceleration & Benchmark Suite (v1.0.0 STABLE)
+### 🔷 Phase 9: Production Readiness (v1.0.0 STABLE)
 - **Target Timeline**: Februari 2027 – Maret 2027 *(1 - 1.5 Bulan)*
-- [ ] SIMD-accelerated JSON deserialization via `simd-json` in Rust core.
-- [ ] Zero-copy binary row parsing for extreme throughput.
-- [ ] Comprehensive comparative benchmark suite published on GitHub Actions CI.
+- **Status**: 🚧 In progress (priority 1)
+- The original plan (SIMD JSON and zero-copy row parsing in Rust) was dropped. Rows arrive from the Python drivers (asyncpg, aiomysql, aiosqlite) as Python objects, so there is no binary row data for Rust to parse. The benchmarks also showed that crossing the Python/Rust boundary costs more than the ORM-level work it would speed up (see BENCHMARK.md). Phase 9 instead completes the features a 1.0 release needs.
+- **Priority 1:**
+  - [ ] `unique=True` / `index=True` on fields and composite indexes (`__indexes__`), created and dropped by migrations.
+  - [ ] Migrations detect changed columns (type, nullability, default): `ALTER COLUMN` on PostgreSQL, `MODIFY COLUMN` on MySQL, a safe table rebuild on SQLite.
+  - [ ] SQL logging: `create_engine(url, echo=True)` and the `lunarphase.sql` logger.
+  - [ ] `py.typed` and type hints for editors and type checkers.
+- **Priority 2:**
+  - [ ] Seeders and factories (`make:seeder`, `db:seed`).
+  - [ ] Model hooks (`before_save`, `after_delete`, ...) and soft deletes.
+  - [ ] `BelongsToMany` (pivot tables) and nested eager loading (`with_relations("posts.comments")`).
+  - [ ] Savepoints for nested transactions.
+- **Priority 3:**
+  - [ ] Connection pool settings and read replicas.
+  - [ ] Benchmark suite against other ORMs in CI; deprecate the unused Rust classes (`StateTracker`, `QueryCompiler`, `BatchAggregator`).
 
 ---
 

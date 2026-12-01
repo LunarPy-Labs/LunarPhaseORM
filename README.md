@@ -182,7 +182,7 @@ LunarPhaseORM is developed in structured milestone phases. Core phases 1 through
 - 🔷 **Phase 6 (Sep - Oct 2026)**: Native Rust PostgreSQL/MySQL drivers (`sqlx`) & Connection Pool engine.
 - ✅ **Phase 7 (done, to be released as v0.3.0)**: Advanced query constructs (`OR` / `NOT`, `GROUP BY`, `HAVING`, set operations, CTEs) & JSON path query operators.
 - ✅ **Phase 8 (done, release pending)**: Framework integrations: request-scoped Unit of Work for FastAPI, Starlette, Litestar and Sanic, plus Pydantic v2 schemas.
-- 🔷 **Phase 9 (Feb - Mar 2027)**: SIMD JSON parsing (`simd-json`) & v1.0.0 Stable Release.
+- 🚧 **Phase 9 (v1.0.0)**: Production readiness: indexes and unique constraints, migrations that detect changed columns, SQL logging and type hints first; then seeders, model hooks, many-to-many relations and savepoints.
 
 For full timeline details, research disclaimers, and milestone tracking, see [ROADMAP.md](ROADMAP.md).
 
