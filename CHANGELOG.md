@@ -103,8 +103,17 @@ Measured with `benchmarks/orm_benchmark.py`; see [BENCHMARK.md](BENCHMARK.md) fo
   - `engine_lifespan(engine)` connects the engine at startup and disconnects it at shutdown.
 - **FastAPI integration (roadmap phase 8):** `pip install "lunarphase-orm[fastapi]"`.
   - `lunarphase.integrations.fastapi.setup(app)` adds the request-scoped Unit of Work. It also connects the engine before the application's own lifespan starts and disconnects it afterwards.
-  - The `UnitOfWorkDep` dependency gives a handler the request's unit of work, and `get_or_404(Model, pk)` loads a row or raises a 404.
+  - The `UnitOfWorkDep` dependency gives a handler the request's unit of work.
   - `examples/fastapi_app.py` is a complete CRUD API built with `Model.to_pydantic()` schemas; the test suite runs it.
+- **Litestar integration (roadmap phase 8):** `pip install "lunarphase-orm[litestar]"`, then `Litestar(..., plugins=[LunarPhasePlugin()])`.
+  - Adds the request-scoped Unit of Work and provides it as the `uow` dependency.
+  - Handlers can return model instances; annotate them with a `to_pydantic()` schema for OpenAPI.
+  - The engine is connected before the app's lifespan and startup hooks, and disconnected after its shutdown hooks.
+- **Sanic integration (roadmap phase 8):** `pip install "lunarphase-orm[sanic]"`, then `lunarphase.integrations.sanic.setup(app)`.
+  - The unit of work is `request.ctx.uow`. It is committed by response middleware that runs after the app's own, before anything is sent.
+  - A failed commit is answered by the app's error handling, so a handler registered for the exception can choose the status. Sanic would otherwise only log errors from response middleware and send the original response.
+  - The engine is connected and disconnected with the server, in every worker.
+- `get_or_404(Model, pk)` for FastAPI, Litestar and Sanic.
 - `mysql` and `postgres` extras, e.g. `pip install "lunarphase-orm[postgres]"`. The `mysql` extra also installs `cryptography`, which MySQL 8's default authentication needs without TLS. Missing-driver errors now point to these extras.
 
 - `DatabaseEngine.fetch_rows(sql, params)` returns `(column_names, rows)` with the driver's index-accessible rows. Custom engines inherit a default implementation built on `fetch_all()`.

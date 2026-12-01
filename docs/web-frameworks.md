@@ -10,7 +10,8 @@ LunarPhaseORM can give every HTTP request its own `UnitOfWork`. Within a request
 |---|---|
 | FastAPI | `setup(app)`: `pip install "lunarphase-orm[fastapi]"` |
 | Starlette and any ASGI framework | `UnitOfWorkMiddleware` (no extra dependency) |
-| Litestar, Sanic | planned |
+| Litestar | `LunarPhasePlugin`: `pip install "lunarphase-orm[litestar]"` |
+| Sanic | `setup(app)`: `pip install "lunarphase-orm[sanic]"` |
 
 See [Models & Fields](models-and-fields.md#5-pydantic-schemas-modelto_pydantic) for request and response schemas generated with `Model.to_pydantic()`.
 
@@ -75,6 +76,89 @@ The full, runnable version is [`examples/fastapi_app.py`](https://github.com/Lun
 
 ---
 
+## Litestar
+
+```python
+from typing import List
+
+from litestar import Litestar, delete, get, patch
+
+from lunarphase.core.uow import UnitOfWork
+from lunarphase.integrations.litestar import LunarPhasePlugin, get_or_404
+
+AuthorOut = Author.to_pydantic()
+AuthorPatch = Author.to_pydantic("update")
+
+
+@get("/authors")
+async def list_authors() -> List[AuthorOut]:
+    return await Author.query().order_by("id").all()   # model instances serialize directly
+
+
+@patch("/authors/{author_id:int}")
+async def update_author(author_id: int, data: AuthorPatch) -> AuthorOut:
+    author = await get_or_404(Author, author_id)
+    for key, value in data.model_dump(exclude_unset=True).items():
+        setattr(author, key, value)
+    return author   # no save(): committed before the response is sent
+
+
+@delete("/authors/{author_id:int}")
+async def delete_author(author_id: int, uow: UnitOfWork) -> None:
+    uow.register_deleted(await get_or_404(Author, author_id))
+
+
+app = Litestar([list_authors, update_author, delete_author], plugins=[LunarPhasePlugin(engine)])
+```
+
+`LunarPhasePlugin(engine=None, *, commit_on=..., manage_engine=True, dependency_key="uow")`:
+
+- adds `UnitOfWorkMiddleware` as the outermost middleware;
+- provides the request's unit of work as the `uow` dependency (`dependency_key=` renames it, `None` leaves it out);
+- lets handlers return model instances and lists of them; they are serialized as their field values. Annotate the handler with a `to_pydantic()` schema (`-> AuthorOut`) to document the response in OpenAPI;
+- connects the engine before the app's lifespan managers and `on_startup` hooks, and disconnects it after the `on_shutdown` hooks (`manage_engine=False` to manage it yourself).
+
+`get_or_404(Model, pk)` raises Litestar's `NotFoundException`. Recent Litestar releases prefer explicit parameter markers (`FromPath`, `JSONBody`, ...) and warn about the inferred style used above; both work with the plugin.
+
+---
+
+## Sanic
+
+```python
+from sanic import Sanic, empty, json
+
+from lunarphase.integrations.sanic import get_or_404, setup
+
+app = Sanic("authors")
+setup(app, engine)   # one UnitOfWork per request; connects the engine in every worker
+
+AuthorOut = Author.to_pydantic()
+
+
+@app.patch("/authors/<author_id:int>")
+async def update_author(request, author_id: int):
+    author = await get_or_404(Author, author_id)
+    author.name = request.json["name"]   # no save(): committed before the response is sent
+    return json(AuthorOut.model_validate(author).model_dump(mode="json"))
+
+
+@app.delete("/authors/<author_id:int>")
+async def delete_author(request, author_id: int):
+    request.ctx.uow.register_deleted(await get_or_404(Author, author_id))
+    return empty()   # 204
+```
+
+`setup(app, engine=None, *, commit_on=..., manage_engine=True)`:
+
+- starts the unit of work in request middleware that runs before yours, and commits it in response middleware that runs after yours, before anything is sent;
+- if the commit fails, the response is replaced by the app's error response for that exception: a logged 500, or whatever an exception handler registered for it returns (e.g. `@app.exception(IntegrityError)` answering 409). Sanic itself would only log an error raised in response middleware and send the original response;
+- the request's unit of work is `request.ctx.uow` (or `current_unit_of_work()`);
+- connects the engine before the server starts and disconnects it after it stops, in every worker process. WebSocket requests get no unit of work.
+
+`get_or_404(Model, pk)` raises Sanic's `NotFound`.
+
+---
+
 ## Starlette (and other ASGI frameworks)
 
 ```python
@@ -116,7 +200,7 @@ app = Starlette(
 | returns a response with status < 400 | tracked changes are committed before the response is sent |
 | returns a 4xx / 5xx response (including `HTTPException`) | tracked changes are discarded, also in memory |
 | raises an exception | tracked changes are discarded |
-| fails to commit (e.g. a constraint violation) | nothing is written, the error propagates and the client gets a 500 |
+| fails to commit (e.g. a constraint violation) | nothing is written; the client gets a 500 instead of the handler's response, and the error is re-raised so the server logs it (Sanic: see above) |
 
 - **Tracked**: attribute changes on instances loaded during the request, plus objects passed to `current_unit_of_work().register_new()` / `.register_deleted()`.
 - **Immediate**: `save()`, `create()`, `delete()` and `query.update()` / `.delete()` write at once, as outside a request, and are not undone by an error response. Wrap several of them in `async with engine.transaction():` when they must succeed or fail together.

@@ -27,8 +27,9 @@ except ImportError as exc:  # pragma: no cover - exercised only without the extr
         "lunarphase.integrations.fastapi needs FastAPI. Install it with 'pip install \"lunarphase-orm[fastapi]\"'."
     ) from exc
 
-from lunarphase.core.uow import UnitOfWork, current_unit_of_work
+from lunarphase.core.uow import UnitOfWork
 from lunarphase.db.engine import DatabaseEngine
+from lunarphase.integrations._common import find_by_pk, not_found_detail, require_unit_of_work
 from lunarphase.integrations.asgi import UnitOfWorkMiddleware, commit_on_success, engine_lifespan
 
 M = TypeVar("M")
@@ -71,13 +72,7 @@ async def get_unit_of_work() -> UnitOfWork:
     Async on purpose: FastAPI runs plain ``def`` dependencies in a thread
     pool, outside the request's context.
     """
-    uow = current_unit_of_work()
-    if uow is None:
-        raise RuntimeError(
-            "No unit of work for this request: call lunarphase.integrations.fastapi.setup(app) "
-            "or add UnitOfWorkMiddleware."
-        )
-    return uow
+    return require_unit_of_work("call lunarphase.integrations.fastapi.setup(app) or add UnitOfWorkMiddleware")
 
 
 #: ``async def handler(uow: UnitOfWorkDep)``: the request's unit of work.
@@ -86,7 +81,7 @@ UnitOfWorkDep = Annotated[UnitOfWork, Depends(get_unit_of_work)]
 
 async def get_or_404(model: Type[M], pk: Any, *, detail: Optional[str] = None) -> M:
     """The ``model`` row with primary key ``pk``, or ``HTTPException(404)``."""
-    instance = await model.where(**{model._primary_key_name: pk}).first()  # type: ignore[attr-defined]
+    instance = await find_by_pk(model, pk)
     if instance is None:
-        raise HTTPException(status_code=404, detail=detail or f"{model.__name__} not found")
+        raise HTTPException(status_code=404, detail=not_found_detail(model, detail))
     return instance

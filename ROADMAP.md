@@ -55,7 +55,7 @@ May - Jun               Jul - Aug           Sep - Oct           Nov - Dec       
 - **Status**: 🚧 In progress
 - [x] Request-scoped `UnitOfWork` ASGI middleware that commits before the response is sent; works with **Starlette** and any ASGI framework.
 - [x] FastAPI integration (`pip install "lunarphase-orm[fastapi]"`) with request-scoped `UnitOfWork` sessions.
-- [ ] Integrations for **Litestar** and **Sanic**.
+- [x] Integrations for **Litestar** (`LunarPhasePlugin`) and **Sanic** (`setup(app)`).
 - [x] Pydantic v2 automatic schema generation from `Model` classes (`Model.to_pydantic()`).
 
 ### 🔷 Phase 9: High-Scale SIMD Acceleration & Benchmark Suite (v1.0.0 STABLE)

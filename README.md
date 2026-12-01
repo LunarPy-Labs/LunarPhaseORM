@@ -30,7 +30,7 @@
 - 🎯 **Precise Dirty Tracking**: `await user.save()` compares the attributes with a snapshot taken at load/save time, so the `UPDATE` covers only modified columns. In-place changes such as `user.tags.append(...)` are detected too, and when nothing changed no SQL runs at all.
 - 🛡️ **Type-Safe Query Builder**: Fluent API with native Python operator overloading (`User.age > 18`) producing AST query nodes cleanly.
 - 🔄 **Unit of Work & Session Transactions**: Guarantees object identity via `IdentityMap` and provides atomic transaction blocks (`async with session.begin()`) with automatic rollback on failure.
-- 🌐 **FastAPI & ASGI Integration**: `setup(app)` gives each request its own Unit of Work, committed before the response is sent, and `Model.to_pydantic()` generates request/response schemas. See [Web Frameworks](docs/web-frameworks.md).
+- 🌐 **Web Framework Integration**: FastAPI, Starlette, Litestar and Sanic. Each request gets its own Unit of Work, committed before the response is sent, and `Model.to_pydantic()` generates request/response schemas. See [Web Frameworks](docs/web-frameworks.md).
 - 🛠 **CLI Auto-Migration System**: Automated database schema diffing and reversible DDL script generation (`lunarphase make:migration`, `migrate`, `rollback`, `status`).
 
 ---
@@ -44,6 +44,8 @@ pip install lunarphase-orm               # SQLite support (aiosqlite) included
 pip install "lunarphase-orm[postgres]"   # + asyncpg for PostgreSQL
 pip install "lunarphase-orm[mysql]"      # + aiomysql for MySQL
 pip install "lunarphase-orm[fastapi]"    # + FastAPI integration (includes Pydantic)
+pip install "lunarphase-orm[litestar]"   # + Litestar plugin
+pip install "lunarphase-orm[sanic]"      # + Sanic integration
 pip install "lunarphase-orm[pydantic]"   # + Model.to_pydantic() only
 ```
 
@@ -171,7 +173,7 @@ LunarPhaseORM is developed in structured milestone phases. Core phases 1 through
 - ✅ **Phases 1 - 5 (Completed - v0.1.0)**: Core Descriptors, Multi-driver Async Engines, N+1 Auto-Batching, Rust Snapshot Isolation & Dirty Tracking, CLI Auto-Migrations.
 - 🔷 **Phase 6 (Sep - Oct 2026)**: Native Rust PostgreSQL/MySQL drivers (`sqlx`) & Connection Pool engine.
 - ✅ **Phase 7 (done, to be released as v0.3.0)**: Advanced query constructs (`OR` / `NOT`, `GROUP BY`, `HAVING`, set operations, CTEs) & JSON path query operators.
-- 🚧 **Phase 8 (in progress)**: Framework integrations: FastAPI / Starlette request-scoped Unit of Work and Pydantic v2 schemas are done; Litestar and Sanic are next.
+- 🚧 **Phase 8 (in progress)**: Framework integrations: request-scoped Unit of Work for FastAPI, Starlette, Litestar and Sanic, plus Pydantic v2 schemas, are done; a CI job for the integrations is next.
 - 🔷 **Phase 9 (Feb - Mar 2027)**: SIMD JSON parsing (`simd-json`) & v1.0.0 Stable Release.
 
 For full timeline details, research disclaimers, and milestone tracking, see [ROADMAP.md](ROADMAP.md).
