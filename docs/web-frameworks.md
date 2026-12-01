@@ -8,11 +8,70 @@ LunarPhaseORM can give every HTTP request its own `UnitOfWork`. Within a request
 
 | Integration | Status |
 |---|---|
+| FastAPI | `setup(app)`: `pip install "lunarphase-orm[fastapi]"` |
 | Starlette and any ASGI framework | `UnitOfWorkMiddleware` (no extra dependency) |
-| FastAPI | planned: `pip install "lunarphase-orm[fastapi]"` |
 | Litestar, Sanic | planned |
 
 See [Models & Fields](models-and-fields.md#5-pydantic-schemas-modelto_pydantic) for request and response schemas generated with `Model.to_pydantic()`.
+
+---
+
+## FastAPI
+
+```python
+from typing import List
+
+from fastapi import FastAPI
+
+from lunarphase import BooleanField, Model, StringField, create_engine
+from lunarphase.integrations.fastapi import UnitOfWorkDep, get_or_404, setup
+
+
+class Author(Model):
+    name = StringField(nullable=False)
+    email = StringField()
+    active = BooleanField(nullable=False, default=True)
+
+
+AuthorOut = Author.to_pydantic()            # responses
+AuthorIn = Author.to_pydantic("create")     # POST bodies (no id)
+AuthorPatch = Author.to_pydantic("update")  # PATCH bodies (every field optional)
+
+engine = create_engine("postgresql://app:secret@localhost/app")
+app = FastAPI()
+setup(app, engine)   # one UnitOfWork per request; connects the engine at startup
+
+
+@app.get("/authors", response_model=List[AuthorOut])
+async def list_authors(limit: int = 20):
+    return await Author.query().order_by("id").limit(limit).all()
+
+
+@app.post("/authors", response_model=AuthorOut, status_code=201)
+async def create_author(body: AuthorIn):
+    return await Author.create(**body.model_dump())   # inserted now, so the response has the id
+
+
+@app.patch("/authors/{author_id}", response_model=AuthorOut)
+async def update_author(author_id: int, body: AuthorPatch):
+    author = await get_or_404(Author, author_id)
+    for key, value in body.model_dump(exclude_unset=True).items():
+        setattr(author, key, value)
+    return author   # no save(): committed before the response is sent
+
+
+@app.delete("/authors/{author_id}", status_code=204)
+async def delete_author(author_id: int, uow: UnitOfWorkDep):
+    uow.register_deleted(await get_or_404(Author, author_id))
+```
+
+The full, runnable version is [`examples/fastapi_app.py`](https://github.com/LunarPy-Labs/LunarPhaseORM/blob/main/examples/fastapi_app.py) (`uvicorn examples.fastapi_app:app`).
+
+- `setup(app, engine=None, *, commit_on=..., manage_engine=True)` adds `UnitOfWorkMiddleware` and wraps the application's lifespan. The engine is connected before your own lifespan starts, so startup code can already query, and it is disconnected after your lifespan ends. Pass `manage_engine=False` to connect it yourself. Call `setup()` before the application starts.
+- `UnitOfWorkDep` (or `Depends(get_unit_of_work)`) is the request's `UnitOfWork`, for `register_new()` / `register_deleted()`.
+- `get_or_404(Model, pk)` returns the row or raises `HTTPException(404)` (`"Author not found"`).
+- `response_model=Author.to_pydantic()` validates model instances directly; the default schema names are `Author`, `AuthorCreate` and `AuthorUpdate` in the OpenAPI document.
+- The response body is built before the commit, from the values about to be committed. If the commit fails, the client gets a 500 instead.
 
 ---
 

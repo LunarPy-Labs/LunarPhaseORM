@@ -101,6 +101,10 @@ Measured with `benchmarks/orm_benchmark.py`; see [BENCHMARK.md](BENCHMARK.md) fo
   - 4xx / 5xx responses and exceptions discard the changes. `commit_on=` changes the policy.
   - Changes made while streaming a body or in background tasks are committed when the application finishes.
   - `engine_lifespan(engine)` connects the engine at startup and disconnects it at shutdown.
+- **FastAPI integration (roadmap phase 8):** `pip install "lunarphase-orm[fastapi]"`.
+  - `lunarphase.integrations.fastapi.setup(app)` adds the request-scoped Unit of Work. It also connects the engine before the application's own lifespan starts and disconnects it afterwards.
+  - The `UnitOfWorkDep` dependency gives a handler the request's unit of work, and `get_or_404(Model, pk)` loads a row or raises a 404.
+  - `examples/fastapi_app.py` is a complete CRUD API built with `Model.to_pydantic()` schemas; the test suite runs it.
 - `mysql` and `postgres` extras, e.g. `pip install "lunarphase-orm[postgres]"`. The `mysql` extra also installs `cryptography`, which MySQL 8's default authentication needs without TLS. Missing-driver errors now point to these extras.
 
 - `DatabaseEngine.fetch_rows(sql, params)` returns `(column_names, rows)` with the driver's index-accessible rows. Custom engines inherit a default implementation built on `fetch_all()`.

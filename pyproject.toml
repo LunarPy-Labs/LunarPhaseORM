@@ -26,7 +26,9 @@ classifiers = [
 mysql = ["aiomysql>=0.2.0", "cryptography>=42"]
 postgres = ["asyncpg>=0.29.0"]
 pydantic = ["pydantic>=2.0"]
+fastapi = ["fastapi>=0.100", "pydantic>=2.0"]
 test = [
+    "fastapi>=0.100",
     "httpx>=0.24",
     "pydantic>=2.0",
     "pytest>=7.0",
