@@ -30,7 +30,7 @@ class _SiblingGroup:
 
     __slots__ = ("_refs", "_inflight")
 
-    def __init__(self, instances: Iterable[Any]):
+    def __init__(self, instances: Iterable[Any] = ()):
         self._refs = list(map(weakref.ref, instances))
         self._inflight: Dict[str, "asyncio.Future[Any]"] = {}
 

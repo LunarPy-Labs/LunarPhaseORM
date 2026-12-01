@@ -45,17 +45,18 @@ SCHEMA = [
 
 
 class Queries:
-    """Records every SELECT (and its parameters) issued through engine.fetch_all."""
+    """Records every SELECT (and its parameters) issued through engine.fetch_all / fetch_rows."""
 
     def __init__(self, engine):
         self.log = []
-        original = engine.fetch_all
+        for method in ("fetch_all", "fetch_rows"):
+            original = getattr(engine, method)
 
-        async def recording(sql, params=()):
-            self.log.append((sql, params))
-            return await original(sql, params)
+            async def recording(sql, params=(), _original=original):
+                self.log.append((sql, params))
+                return await _original(sql, params)
 
-        engine.fetch_all = recording
+            setattr(engine, method, recording)
 
     @property
     def count(self):

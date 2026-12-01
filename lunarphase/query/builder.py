@@ -590,19 +590,10 @@ class QueryBuilder(Generic[T]):
     # Execution
     # ------------------------------------------------------------------
     async def all(self) -> List[T]:
-        engine = get_engine()
         sql, params = self._compile_sql()
-        rows = await engine.fetch_all(sql, tuple(params))
-
-        uow = current_unit_of_work()
-        if uow is None:
-            instances = [self.model_cls.hydrate(row) for row in rows]
-        else:
-            # Inside `async with uow.begin()`: one instance per row (identity map).
-            instances = [uow._load(self.model_cls, row) for row in rows]
-
-        if self._sibling_loading:
-            attach_siblings(instances, dedupe=uow is not None)
+        columns, rows = await get_engine().fetch_rows(sql, tuple(params))
+        # Identity map inside `async with uow.begin()`; siblings for relation batching.
+        instances = self.model_cls._hydrate_rows(columns, rows, self._sibling_loading)
         for rel_name in self._with_relations:
             await getattr(self.model_cls, rel_name).eager_load(instances)
 
@@ -650,8 +641,13 @@ class QueryBuilder(Generic[T]):
         return int(list(row.values())[0]) if row else 0
 
     async def exists(self) -> bool:
-        c = await self.count()
-        return c > 0
+        """Whether any row matches (stops at the first one instead of counting all)."""
+        q = self._unordered()
+        q._columns = ["1"]  # constant select list; valid with GROUP BY / DISTINCT too
+        q._limit = 1
+        q._with_relations = []
+        sql, params = q._compile_sql()
+        return await get_engine().fetch_one(sql, tuple(params)) is not None
 
     async def _aggregate_value(self, func: str, column: Any) -> Any:
         if self._group_bys:
@@ -847,15 +843,8 @@ class CompoundQuery(Generic[T]):
 
     async def all(self) -> List[T]:
         sql, params = self._compile_sql()
-        rows = await get_engine().fetch_all(sql, tuple(params))
-        uow = current_unit_of_work()
-        if uow is None:
-            instances = [self.model_cls.hydrate(row) for row in rows]
-        else:
-            instances = [uow._load(self.model_cls, row) for row in rows]
-        if self._sibling_loading:
-            attach_siblings(instances, dedupe=uow is not None)
-        return instances
+        columns, rows = await get_engine().fetch_rows(sql, tuple(params))
+        return self.model_cls._hydrate_rows(columns, rows, self._sibling_loading)
 
     async def first(self) -> Optional[T]:
         results = await self.limit(1).all()

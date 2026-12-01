@@ -102,13 +102,14 @@ async def db(request):
 class QueryCounter:
     def __init__(self, engine):
         self.count = 0
-        original = engine.fetch_all
+        for method in ("fetch_all", "fetch_rows"):
+            original = getattr(engine, method)
 
-        async def counting(sql, params=()):
-            self.count += 1
-            return await original(sql, params)
+            async def counting(sql, params=(), _original=original):
+                self.count += 1
+                return await _original(sql, params)
 
-        engine.fetch_all = counting
+            setattr(engine, method, counting)
 
 
 @pytest.mark.asyncio

@@ -12,7 +12,17 @@ _MUTABLE_DEFAULT_TYPES = (dict, list, set, bytearray)
 
 class FieldDescriptor(Comparable):
     """A model column. Comparison operators build query conditions
-    (``User.age > 18``); see ``lunarphase.core.ast.Comparable``."""
+    (``User.age > 18``); see ``lunarphase.core.ast.Comparable``.
+
+    Field values live in the instance ``__dict__``. This is a non-data
+    descriptor (no ``__set__``), so reading and writing ``user.age`` is plain
+    attribute access; ``__get__`` only runs on the class (returning the field
+    for query building) or when the value was not loaded.
+    """
+
+    #: Values of this field are immutable (int, str, ...), so a snapshot can
+    #: hold a reference instead of a deep copy.
+    _snapshot_by_ref = False
 
     def __init__(
         self,
@@ -38,12 +48,7 @@ class FieldDescriptor(Comparable):
     def __get__(self, instance, owner):
         if instance is None:
             return self
-        return instance._state.get_field(self.name)
-
-    def __set__(self, instance, value):
-        if instance is None:
-            return
-        instance._state.set_field(self.name, value)
+        return None  # not loaded (e.g. excluded by select()); loaded values live in __dict__
 
     # ------------------------------------------------------------------
     # Value handling
@@ -79,22 +84,30 @@ class FieldDescriptor(Comparable):
 
 
 class PrimaryKeyField(FieldDescriptor):
+    _snapshot_by_ref = True
+
     def __init__(self, name: Optional[str] = None, auto_increment: bool = True):
         super().__init__(name=name, primary_key=True, nullable=False, data_type="INTEGER")
         self.auto_increment = auto_increment
 
 
 class IntegerField(FieldDescriptor):
+    _snapshot_by_ref = True
+
     def __init__(self, name: Optional[str] = None, primary_key: bool = False, nullable: bool = True, default: Any = None):
         super().__init__(name=name, primary_key=primary_key, nullable=nullable, default=default, data_type="INTEGER")
 
 
 class StringField(FieldDescriptor):
+    _snapshot_by_ref = True
+
     def __init__(self, name: Optional[str] = None, primary_key: bool = False, nullable: bool = True, default: Any = None):
         super().__init__(name=name, primary_key=primary_key, nullable=nullable, default=default, data_type="VARCHAR(255)")
 
 
 class FloatField(FieldDescriptor):
+    _snapshot_by_ref = True
+
     def __init__(self, name: Optional[str] = None, primary_key: bool = False, nullable: bool = True, default: Any = None):
         super().__init__(name=name, primary_key=primary_key, nullable=nullable, default=default, data_type="REAL")
 
@@ -104,6 +117,8 @@ class FloatField(FieldDescriptor):
 
 
 class BooleanField(FieldDescriptor):
+    _snapshot_by_ref = True
+
     def __init__(self, name: Optional[str] = None, primary_key: bool = False, nullable: bool = True, default: Any = None):
         super().__init__(name=name, primary_key=primary_key, nullable=nullable, default=default, data_type="BOOLEAN")
 
@@ -115,6 +130,8 @@ class BooleanField(FieldDescriptor):
 
 
 class DateTimeField(FieldDescriptor):
+    _snapshot_by_ref = True
+
     def __init__(self, name: Optional[str] = None, primary_key: bool = False, nullable: bool = True, default: Any = None):
         super().__init__(name=name, primary_key=primary_key, nullable=nullable, default=default, data_type="DATETIME")
 

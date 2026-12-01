@@ -3,7 +3,7 @@ import contextvars
 import re
 import threading
 from contextlib import asynccontextmanager
-from typing import Any, AsyncIterator, Dict, List, Optional
+from typing import Any, AsyncIterator, Dict, List, Optional, Sequence, Tuple
 from urllib.parse import unquote, urlsplit
 
 try:
@@ -139,6 +139,14 @@ class DatabaseEngine:
         rows = await self.fetch_all(sql, params)
         return rows[0] if rows else None
 
+    async def fetch_rows(self, sql: str, params: tuple = ()) -> Tuple[Tuple[str, ...], Sequence[Any]]:
+        """``(column_names, rows)`` with index-accessible rows, without building a
+        dict per row. Used internally to hydrate models; engines override it with
+        their driver's native rows."""
+        rows = await self.fetch_all(sql, params)
+        columns = tuple(rows[0].keys()) if rows else ()
+        return columns, [tuple(row.values()) for row in rows]
+
     async def execute(self, sql: str, params: tuple = ()) -> Any:
         raise NotImplementedError
 
@@ -169,6 +177,40 @@ def _sqlite_path(url: str) -> str:
         return ":memory:"
     # sqlite:///relative.db -> relative.db ; sqlite:////abs/path.db -> /abs/path.db
     return rest[1:] if rest.startswith("/") else rest
+
+
+# Run inside aiosqlite's worker thread: execute, read the result and close the
+# cursor in one call. Going through aiosqlite's Cursor API instead costs one
+# thread round trip per step (execute, fetchall, close), ~40 us each.
+def _sqlite_rows(db: Any, sql: str, params: tuple) -> Tuple[Tuple[str, ...], List[Any]]:
+    cursor = db.execute(sql, params)
+    try:
+        rows = cursor.fetchall()  # sqlite3.Row: index-accessible
+        columns = tuple(d[0] for d in cursor.description) if cursor.description else ()
+        return columns, rows
+    finally:
+        cursor.close()
+
+
+def _sqlite_dicts(db: Any, sql: str, params: tuple) -> List[Dict[str, Any]]:
+    columns, rows = _sqlite_rows(db, sql, params)
+    return [dict(zip(columns, row)) for row in rows]
+
+
+def _sqlite_rowcount(db: Any, sql: str, params: tuple) -> int:
+    cursor = db.execute(sql, params)
+    try:
+        return cursor.rowcount
+    finally:
+        cursor.close()
+
+
+def _sqlite_lastrowid(db: Any, sql: str, params: tuple) -> Any:
+    cursor = db.execute(sql, params)
+    try:
+        return cursor.lastrowid
+    finally:
+        cursor.close()
 
 
 class SQLiteEngine(DatabaseEngine):
@@ -212,38 +254,57 @@ class SQLiteEngine(DatabaseEngine):
         async with self._lock.get():
             yield self._conn
 
+    @staticmethod
+    async def _call(conn: Any, worker: Any, sql: str, params: tuple) -> Any:
+        """Run ``worker(sqlite3_connection, sql, params)`` in one thread round trip."""
+        run_in_thread = getattr(conn, "_execute", None)
+        db = getattr(conn, "_conn", None)
+        if run_in_thread is not None and db is not None:
+            return await run_in_thread(worker, db, sql, params)
+        # aiosqlite without these internals: the public (slower) cursor API.
+        async with conn.execute(sql, params) as cursor:
+            if worker is _sqlite_rowcount:
+                return cursor.rowcount
+            if worker is _sqlite_lastrowid:
+                return cursor.lastrowid
+            rows = await cursor.fetchall()
+            columns = tuple(d[0] for d in cursor.description) if cursor.description else ()
+            if worker is _sqlite_dicts:
+                return [dict(zip(columns, row)) for row in rows]
+            return columns, rows
+
     @asynccontextmanager
     async def _begin(self) -> AsyncIterator[Any]:
         await self.connect()
         async with self._lock.get():
             conn = self._conn
-            await conn.execute("BEGIN")
+            await self._call(conn, _sqlite_rowcount, "BEGIN", ())
             try:
                 yield conn
             except BaseException:
-                await conn.execute("ROLLBACK")
+                await self._call(conn, _sqlite_rowcount, "ROLLBACK", ())
                 raise
             try:
-                await conn.execute("COMMIT")
+                await self._call(conn, _sqlite_rowcount, "COMMIT", ())
             except BaseException:
-                await conn.execute("ROLLBACK")
+                await self._call(conn, _sqlite_rowcount, "ROLLBACK", ())
                 raise
 
     async def fetch_all(self, sql: str, params: tuple = ()) -> List[Dict[str, Any]]:
         async with self._connection() as conn:
-            async with conn.execute(sql, params) as cursor:
-                rows = await cursor.fetchall()
-                return [dict(row) for row in rows]
+            return await self._call(conn, _sqlite_dicts, sql, params)
+
+    async def fetch_rows(self, sql: str, params: tuple = ()) -> Tuple[Tuple[str, ...], Sequence[Any]]:
+        async with self._connection() as conn:
+            return await self._call(conn, _sqlite_rows, sql, params)
 
     async def execute(self, sql: str, params: tuple = ()) -> Any:
         async with self._connection() as conn:
-            async with conn.execute(sql, params) as cursor:
-                return cursor.rowcount
+            return await self._call(conn, _sqlite_rowcount, sql, params)
 
     async def execute_insert(self, sql: str, params: tuple = (), pk_name: str = "id") -> Any:
         async with self._connection() as conn:
-            async with conn.execute(sql, params) as cursor:
-                return cursor.lastrowid
+            return await self._call(conn, _sqlite_lastrowid, sql, params)
 
 
 _MYSQL_PLACEHOLDER = re.compile(r"%s|%|\?")
@@ -325,6 +386,14 @@ class MySQLEngine(DatabaseEngine):
                 rows = await cur.fetchall()
                 return list(rows)
 
+    async def fetch_rows(self, sql: str, params: tuple = ()) -> Tuple[Tuple[str, ...], Sequence[Any]]:
+        async with self._connection() as conn:
+            async with conn.cursor() as cur:  # plain cursor: tuples
+                await self._run(cur, sql, params)
+                rows = await cur.fetchall()
+                columns = tuple(d[0] for d in cur.description) if cur.description else ()
+                return columns, rows
+
     async def execute(self, sql: str, params: tuple = ()) -> Any:
         async with self._connection() as conn:
             async with conn.cursor() as cur:
@@ -391,6 +460,13 @@ class PostgresEngine(DatabaseEngine):
         async with self._connection() as conn:
             records = await conn.fetch(sql_conv, *params)
             return [dict(r) for r in records]
+
+    async def fetch_rows(self, sql: str, params: tuple = ()) -> Tuple[Tuple[str, ...], Sequence[Any]]:
+        sql_conv = self._convert_placeholders(sql)
+        async with self._connection() as conn:
+            records = await conn.fetch(sql_conv, *params)  # asyncpg.Record: index-accessible
+        columns = tuple(records[0].keys()) if records else ()
+        return columns, records
 
     async def execute(self, sql: str, params: tuple = ()) -> Any:
         sql_conv = self._convert_placeholders(sql)
