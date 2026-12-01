@@ -307,15 +307,41 @@ class SQLiteEngine(DatabaseEngine):
             return await self._call(conn, _sqlite_lastrowid, sql, params)
 
 
-_MYSQL_PLACEHOLDER = re.compile(r"%s|%|\?")
+# SQL tokens that may contain a "?" that is not a placeholder: string
+# literals, quoted identifiers and comments.
+_QUOTED = r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|`(?:[^`]|``)*`|--[^\n]*|/\*.*?\*/"
+_PG_TOKENS = re.compile(rf"{_QUOTED}|\?", re.DOTALL)
+_MYSQL_TOKENS = re.compile(rf"{_QUOTED}|%s|%|\?", re.DOTALL)
 
 
 def _to_mysql_paramstyle(sql: str) -> str:
-    """Convert ``?`` placeholders to ``%s`` and escape literal ``%``.
+    """Convert ``?`` placeholders to ``%s`` and escape literal ``%`` as ``%%``.
 
-    Existing ``%s`` placeholders (from the Rust compiler) are kept as is.
+    ``?`` inside string literals, quoted identifiers and comments is left
+    alone; ``%`` is escaped everywhere because the driver %-formats the
+    whole statement. Existing ``%s`` placeholders are kept.
     """
-    return _MYSQL_PLACEHOLDER.sub(lambda m: "%%" if m.group() == "%" else "%s", sql)
+    def replace(match: "re.Match[str]") -> str:
+        token = match.group()
+        if token == "?" or token == "%s":
+            return "%s"
+        return token.replace("%", "%%")
+
+    return _MYSQL_TOKENS.sub(replace, sql)
+
+
+def _to_postgres_paramstyle(sql: str) -> str:
+    """Convert ``?`` placeholders to ``$1``, ``$2``, ... outside literals and comments."""
+    count = 0
+
+    def replace(match: "re.Match[str]") -> str:
+        nonlocal count
+        if match.group() != "?":
+            return match.group()
+        count += 1
+        return f"${count}"
+
+    return _PG_TOKENS.sub(replace, sql)
 
 
 class MySQLEngine(DatabaseEngine):
@@ -425,12 +451,7 @@ class PostgresEngine(DatabaseEngine):
             self._pool = None
 
     def _convert_placeholders(self, sql: str) -> str:
-        count = 0
-        def repl(match):
-            nonlocal count
-            count += 1
-            return f"${count}"
-        return re.sub(r"\?", repl, sql)
+        return _to_postgres_paramstyle(sql)
 
     @asynccontextmanager
     async def _connection(self) -> AsyncIterator[Any]:

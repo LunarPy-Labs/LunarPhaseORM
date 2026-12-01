@@ -707,6 +707,17 @@ async def test_sqlite_engine_falls_back_without_aiosqlite_internals(engine):
     assert await SQLiteEngine._call(conn, _sqlite_dicts, "SELECT code FROM rg_tags", ()) == [{"code": "x"}]
 
 
+def test_field_names_cannot_hide_model_methods():
+    with pytest.raises(TypeError, match="clashes with Model.first"):
+        class Person(Model):
+            __tablename__ = "rg_people"
+            first = StringField()  # would hide Model.first()
+    with pytest.raises(TypeError, match="reserved"):
+        class Snap(Model):
+            __tablename__ = "rg_snaps"
+            _snapshot = StringField()
+
+
 @pytest.mark.asyncio
 async def test_exists_does_not_count(engine, authors):
     issued = []
@@ -721,3 +732,16 @@ async def test_exists_does_not_count(engine, authors):
     assert await RgAuthor.where(name="nobody").exists() is False
     assert await RgPost.query().group_by("author_id").exists() is True
     assert all("COUNT" not in sql and sql.endswith("LIMIT 1") for sql in issued)
+
+
+def test_placeholders_inside_literals_and_comments_are_kept():
+    from lunarphase.db.engine import _to_mysql_paramstyle, _to_postgres_paramstyle
+
+    sql = "SELECT * FROM t WHERE note = 'why?' AND \"odd?col\" = ? -- really?\nAND x = ? /* ok? */"
+    assert _to_postgres_paramstyle(sql) == (
+        "SELECT * FROM t WHERE note = 'why?' AND \"odd?col\" = $1 -- really?\nAND x = $2 /* ok? */"
+    )
+    assert _to_postgres_paramstyle("SELECT 'it''s?', ?") == "SELECT 'it''s?', $1"
+    assert _to_mysql_paramstyle("SELECT * FROM t WHERE note = 'why? 50%' AND a LIKE ? AND b = %s") == (
+        "SELECT * FROM t WHERE note = 'why? 50%%' AND a LIKE %s AND b = %s"
+    )

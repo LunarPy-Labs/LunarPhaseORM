@@ -173,6 +173,13 @@ class ModelBase(type):
         for key, value in own_fields.items():
             if key in _RESERVED_NAMES:
                 raise TypeError(f"{name}.{key}: field name is reserved by LunarPhaseORM")
+            for base in bases:
+                inherited_attr = getattr(base, key, None)
+                if inherited_attr is not None and not isinstance(inherited_attr, FieldDescriptor):
+                    # e.g. a column named "first" would hide Model.first()
+                    raise TypeError(
+                        f"{name}.{key}: field name clashes with {base.__name__}.{key}; rename the field"
+                    )
             value.name = key
             fields[key] = value
 
