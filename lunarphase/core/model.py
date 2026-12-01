@@ -371,6 +371,32 @@ class Model(metaclass=ModelBase):
         return QueryBuilder(cls).first()
 
     @classmethod
+    def to_pydantic(
+        cls,
+        mode: str = "read",
+        *,
+        name: Optional[str] = None,
+        include: Optional[Union[str, Iterable[str]]] = None,
+        exclude: Optional[Union[str, Iterable[str]]] = None,
+    ) -> type:
+        """A Pydantic v2 model for this model's fields (needs the ``pydantic`` extra).
+
+        * ``"read"``: every field, for responses; validates instances
+          directly (``UserOut.model_validate(user)``, FastAPI ``response_model``).
+        * ``"create"``: for request bodies; an auto-increment primary key is left out.
+        * ``"update"``: for PATCH bodies; every field optional, primary keys
+          left out. ``body.model_dump(exclude_unset=True)`` gives the sent fields.
+
+        Defaults, nullability and ``VARCHAR(n)`` lengths carry over. The
+        default name is ``User`` / ``UserCreate`` / ``UserUpdate``; pass
+        ``name=`` when making several schemas of one mode. Relations are not
+        included. Repeated calls return the same class.
+        """
+        from lunarphase.integrations.pydantic import model_schema
+
+        return model_schema(cls, mode, name=name, include=include, exclude=exclude)
+
+    @classmethod
     async def create(cls: Type[M], **kwargs: Any) -> M:
         instance = cls(**kwargs)
         await instance.save()

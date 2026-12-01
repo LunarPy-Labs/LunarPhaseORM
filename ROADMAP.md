@@ -52,9 +52,10 @@ May - Jun               Jul - Aug           Sep - Oct           Nov - Dec       
 
 ### 🔷 Phase 8: Web Framework Integrations & Middlewares (v0.4.0)
 - **Target Timeline**: Januari 2027 *(1 Bulan)*
+- **Status**: 🚧 In progress
 - [ ] Official `lunarphase-fastapi` middleware providing request-scoped `UnitOfWork` sessions.
 - [ ] Integrations for **Litestar**, **Sanic**, and **Starlette**.
-- [ ] Pydantic v2 automatic schema generation from `Model` classes (`Model.to_pydantic()`).
+- [x] Pydantic v2 automatic schema generation from `Model` classes (`Model.to_pydantic()`).
 
 ### 🔷 Phase 9: High-Scale SIMD Acceleration & Benchmark Suite (v1.0.0 STABLE)
 - **Target Timeline**: Februari 2027 – Maret 2027 *(1 - 1.5 Bulan)*

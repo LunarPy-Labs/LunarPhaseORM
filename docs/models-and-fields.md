@@ -140,3 +140,48 @@ Article.title.like("%ORM%")
 Article.title.is_null()
 Article.title.is_not_null()
 ```
+
+---
+
+## 5. Pydantic Schemas (`Model.to_pydantic()`)
+
+Generate Pydantic v2 models from a model's fields for API request and response bodies. Install the extra first: `pip install "lunarphase-orm[pydantic]"`.
+
+```python
+class Author(Model):
+    name = StringField(nullable=False)
+    email = StringField()
+    age = IntegerField(default=18)
+    tags = JSONField(default=[])
+
+AuthorOut = Author.to_pydantic()               # "read": every field, for responses
+AuthorIn = Author.to_pydantic("create")        # request body for creating; no auto-increment id
+AuthorPatch = Author.to_pydantic("update")     # request body for partial updates
+
+# Create from a validated body
+body = AuthorIn.model_validate({"name": "Ada", "tags": ["admin"]})
+author = await Author.create(**body.model_dump())
+
+# Responses validate model instances directly (from_attributes)
+out = AuthorOut.model_validate(author)
+print(out.model_dump_json())
+
+# Partial update: only the fields the client sent
+patch = AuthorPatch.model_validate({"email": "ada@example.com"})
+for key, value in patch.model_dump(exclude_unset=True).items():
+    setattr(author, key, value)
+await author.save()
+```
+
+| Mode | Fields | Use |
+|---|---|---|
+| `"read"` (default) | every field; the primary key is required | responses, `response_model` in FastAPI |
+| `"create"` | an auto-increment primary key is left out; a natural key (`StringField(primary_key=True)`) stays required | request bodies that create rows |
+| `"update"` | primary keys left out; every field may be omitted; `null` only for nullable fields | PATCH bodies, with `model_dump(exclude_unset=True)` |
+
+- Types: `IntegerField` / `PrimaryKeyField` → `int`, `StringField` → `str`, `FloatField` → `float`, `BooleanField` → `bool`, `DateTimeField` → `datetime`, `JSONField` → any JSON value. Nullable fields are `Optional`.
+- Defaults carry over. Callable and container defaults (`default=[]`) produce a fresh value for every validation, as for model instances.
+- `StringField` columns are `VARCHAR(255)`, so the schema rejects longer strings, which MySQL and PostgreSQL would also reject.
+- `include=` / `exclude=` select fields: `Author.to_pydantic(name="AuthorPublic", include=["id", "name"])`. Pass `name=` when you create more than one schema per mode, so the names in your OpenAPI document stay unique. The default names are `Author`, `AuthorCreate` and `AuthorUpdate`.
+- Relations (`HasMany`, `BelongsTo`, ...) are not included.
+- Calling `to_pydantic()` again with the same arguments returns the same class.

@@ -89,6 +89,12 @@ Measured with `benchmarks/orm_benchmark.py`; see [BENCHMARK.md](BENCHMARK.md) fo
     - `Raw("sql ?", value)` conditions.
     - `Model.raw(sql, params)`.
     - `join(on=Post.author_id == Author.id)` accepts conditions.
+- **Pydantic schemas (roadmap phase 8):** `Model.to_pydantic("read" | "create" | "update")` generates Pydantic v2 models from a model's fields, for API request and response bodies.
+  - `"read"` validates model instances directly, so it works as a FastAPI `response_model`.
+  - `"create"` leaves out an auto-increment primary key.
+  - `"update"` makes every field optional for PATCH bodies, but still rejects `null` for non-nullable columns.
+  - Defaults, nullability and `VARCHAR(n)` lengths carry over. `include=`, `exclude=` and `name=` customize the schema, and repeated calls return the same class.
+  - Install with the new `pydantic` extra: `pip install "lunarphase-orm[pydantic]"`.
 - `mysql` and `postgres` extras, e.g. `pip install "lunarphase-orm[postgres]"`. The `mysql` extra also installs `cryptography`, which MySQL 8's default authentication needs without TLS. Missing-driver errors now point to these extras.
 
 - `DatabaseEngine.fetch_rows(sql, params)` returns `(column_names, rows)` with the driver's index-accessible rows. Custom engines inherit a default implementation built on `fetch_all()`.
