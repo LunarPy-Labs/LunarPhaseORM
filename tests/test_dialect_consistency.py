@@ -140,6 +140,10 @@ async def test_nulls_ordering_with_bound_parameters(engine):
     q = DcItem.where(DcItem.name != "x").order_by(DcItem.n - 100, "desc", nulls="first").order_by("id")
     assert [i.name for i in await q.all()] == ["b", "e", "d", "a", "c"]
 
+    # The Model.order_by() shortcut takes nulls= too.
+    assert [i.name for i in await DcItem.order_by("n", "desc", nulls="last").order_by("id").all()] == [
+        "d", "a", "c", "b", "e"]
+
     compound = DcItem.where(DcItem.n > 0).union(DcItem.where(DcItem.n.is_null()))
     for nulls, expected in (("first", ["b", "e", "a", "d"]), ("last", ["a", "d", "b", "e"])):
         assert [i.name for i in await compound.order_by("n", nulls=nulls).order_by("id").all()] == expected

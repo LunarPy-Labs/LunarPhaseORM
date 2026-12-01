@@ -355,8 +355,8 @@ class Model(metaclass=ModelBase):
         return QueryBuilder(cls).select(*fields)
 
     @classmethod
-    def order_by(cls: Type[M], field: Any, direction: str = "asc") -> QueryBuilder[M]:
-        return QueryBuilder(cls).order_by(field, direction)
+    def order_by(cls: Type[M], field: Any, direction: str = "asc", nulls: Optional[str] = None) -> QueryBuilder[M]:
+        return QueryBuilder(cls).order_by(field, direction, nulls=nulls)
 
     @classmethod
     def with_relations(cls: Type[M], *relations: str) -> QueryBuilder[M]:
