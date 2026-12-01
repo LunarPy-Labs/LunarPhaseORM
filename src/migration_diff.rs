@@ -70,7 +70,7 @@ impl SchemaDiffEngine {
         let mut expected: Vec<(String, String, String)> = Vec::with_capacity(model_fields.len());
         for (k, v) in model_fields.iter() {
             let name = k.extract::<String>()?;
-            let info = v.downcast::<PyDict>()?;
+            let info = v.cast::<PyDict>()?;
             let create = match opt_str(info, "column_ddl")? {
                 Some(ddl) => ddl,
                 None => fallback_column_ddl(&name, info, dialect)?,
