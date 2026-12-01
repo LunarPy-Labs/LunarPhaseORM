@@ -46,6 +46,7 @@ Measured with `benchmarks/orm_benchmark.py`; see [BENCHMARK.md](BENCHMARK.md) fo
 - On PostgreSQL, migrations create `JSONField` columns as `JSONB` instead of `JSON`. PostgreSQL's `json` type has no equality operator, so `UNION`, `INTERSECT`, `EXCEPT`, `DISTINCT` and `GROUP BY` fail on tables that use it.
   - JSON path queries also work on existing `json` columns.
   - To use set operations on an existing table, convert the column: `ALTER TABLE t ALTER COLUMN c TYPE jsonb USING c::jsonb`.
+- `lunarphase rollback` reverts the last **batch**, i.e. everything the last `migrate` applied, like Laravel's `migrate:rollback`. It used to revert one migration file. Pass `--step 1` for the old behaviour. The bookkeeping table gains a `batch` column automatically, and migrations applied by earlier versions count as one batch each, so existing histories still roll back one at a time.
 - MySQL connections set the `FOUND_ROWS` client flag, so `engine.execute()` and `query.update()` return the number of rows an `UPDATE` matched, as on SQLite and PostgreSQL. MySQL previously counted only rows whose values changed.
 - Linux wheels target manylinux2014 (glibc 2.17). Since 0.1.3 the x86_64 wheel required glibc 2.34 or newer. Older distributions (Ubuntu 20.04, Debian 11, Amazon Linux 2, RHEL 8) therefore fell back to the source distribution and needed a Rust toolchain to install.
 
@@ -114,6 +115,15 @@ Measured with `benchmarks/orm_benchmark.py`; see [BENCHMARK.md](BENCHMARK.md) fo
   - A failed commit is answered by the app's error handling, so a handler registered for the exception can choose the status. Sanic would otherwise only log errors from response middleware and send the original response.
   - The engine is connected and disconnected with the server, in every worker.
 - `get_or_404(Model, pk)` for FastAPI, Litestar and Sanic.
+- **Laravel-style migration commands:**
+  - `migrate --step`;
+  - `rollback --step N` / `--batch N`;
+  - `reset`;
+  - `refresh` (with `--step N`);
+  - `fresh`, which drops every table and migrates. It asks for confirmation, or needs `--force` without a terminal.
+  - `status` shows each migration's batch.
+  - The Laravel names `migrate:rollback`, `migrate:reset`, `migrate:refresh`, `migrate:fresh` and `migrate:status` work as aliases.
+  - Before a rollback, every file involved is checked, so a missing file stops it before anything is reverted.
 - **Foreign key constraints:** `ForeignKeyField(Target, on_delete="CASCADE" | "SET NULL" | "RESTRICT" | "NO ACTION")` is a column holding another model's primary key. Migrations create a `FOREIGN KEY` constraint for it, so the database rejects references to missing rows and applies `ON DELETE` on SQLite, PostgreSQL and MySQL.
   - PostgreSQL and MySQL: `ALTER TABLE ... ADD CONSTRAINT` after the tables are created. Models can be listed in any order and can reference each other in cycles. MySQL ignores `REFERENCES` written in a column definition, so a separate constraint is required there.
   - SQLite: the reference is part of the column definition, because SQLite cannot add constraints later.

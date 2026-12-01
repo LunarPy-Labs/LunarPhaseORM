@@ -31,7 +31,7 @@
 - 🛡️ **Type-Safe Query Builder**: Fluent API with native Python operator overloading (`User.age > 18`) producing AST query nodes cleanly.
 - 🔄 **Unit of Work & Session Transactions**: Guarantees object identity via `IdentityMap` and provides atomic transaction blocks (`async with session.begin()`) with automatic rollback on failure.
 - 🌐 **Web Framework Integration**: FastAPI, Starlette, Litestar and Sanic. Each request gets its own Unit of Work, committed before the response is sent, and `Model.to_pydantic()` generates request/response schemas. See [Web Frameworks](docs/web-frameworks.md).
-- 🛠 **CLI Auto-Migration System**: Automated database schema diffing and reversible DDL script generation (`lunarphase make:migration`, `migrate`, `rollback`, `status`), including `FOREIGN KEY` constraints with `ON DELETE CASCADE` / `SET NULL` / `RESTRICT` from `ForeignKeyField`.
+- 🛠 **CLI Auto-Migration System**: Automated database schema diffing and reversible DDL script generation (`lunarphase make:migration`, `migrate`, `rollback`, `reset`, `refresh`, `fresh`, `status`, with Laravel-style batches), including `FOREIGN KEY` constraints with `ON DELETE CASCADE` / `SET NULL` / `RESTRICT` from `ForeignKeyField`.
 
 ---
 
@@ -161,9 +161,16 @@ lunarphase make:migration "create_users_table"
 # Apply pending migrations
 lunarphase migrate
 
-# Rollback last migration
-lunarphase rollback
+# Roll back the last batch (everything the last `migrate` applied)
+lunarphase rollback               # also: rollback --step 2, rollback --batch 3
+
+# Roll back everything / roll back and migrate again / drop every table and migrate
+lunarphase reset
+lunarphase refresh                # also: refresh --step 1
+lunarphase fresh                  # asks for confirmation; --force in scripts
 ```
+
+Laravel-style names work too: `migrate:rollback`, `migrate:reset`, `migrate:refresh`, `migrate:fresh`, `migrate:status`.
 
 ---
 

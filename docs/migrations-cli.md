@@ -14,8 +14,13 @@ The `lunarphase` CLI manages database schema migrations, status inspections, and
 |---|---|---|
 | `lunarphase status` | Displays current migration status and pending files | `lunarphase status` |
 | `lunarphase make:migration <name>` | Generates a new DDL schema migration file | `lunarphase make:migration "create_users_table"` |
-| `lunarphase migrate` | Applies all pending migrations sequentially | `lunarphase migrate` |
-| `lunarphase rollback` | Rolls back the most recently applied migration | `lunarphase rollback` |
+| `lunarphase migrate` | Applies all pending migrations as one batch (`--step`: one batch each) | `lunarphase migrate` |
+| `lunarphase rollback` | Rolls back the last batch (`--step N`: the last N migrations, `--batch N`: batch N) | `lunarphase rollback --step 2` |
+| `lunarphase reset` | Rolls back every migration | `lunarphase reset` |
+| `lunarphase refresh` | `reset` (or `rollback --step N`), then `migrate` | `lunarphase refresh --step 1` |
+| `lunarphase fresh` | Drops **every table** in the database, then `migrate` | `lunarphase fresh --force` |
+
+The Laravel names are accepted as aliases: `migrate:rollback`, `migrate:reset`, `migrate:refresh`, `migrate:fresh` and `migrate:status`.
 
 ### Configuration
 
@@ -107,7 +112,7 @@ Execute pending migrations. Each migration and its bookkeeping row run in one tr
 ```bash
 $ lunarphase migrate
 Applying migration: 1723872000_create_users_table.py
-Successfully applied: 1723872000_create_users_table.py
+Successfully applied: 1723872000_create_users_table.py (batch 1)
 ```
 
 ### Step 2.5: Verifying Updated Status
@@ -116,19 +121,40 @@ Successfully applied: 1723872000_create_users_table.py
 $ lunarphase status
 
 --- LunarPhaseORM Migration Status ---
- [X] 1723872000_create_users_table.py (applied: 2026-08-17 10:15:00)
+ [X] 1723872000_create_users_table.py (batch 1, applied: 2026-08-17 10:15:00)
 --------------------------------------
 ```
 
 ### Step 2.6: Rolling Back Migrations (`lunarphase rollback`)
 
-Revert the last applied migration:
+Revert the last batch, newest migration first:
 
 ```bash
 $ lunarphase rollback
 Rolling back migration: 1723872000_create_users_table.py
 Successfully rolled back: 1723872000_create_users_table.py
 ```
+
+### Batches, `reset`, `refresh` and `fresh` (like Laravel)
+
+Every `lunarphase migrate` run records the migrations it applies as one **batch**, numbered from 1. `status` shows each migration's batch.
+
+| Laravel | LunarPhaseORM | Effect |
+|---|---|---|
+| `migrate --step` | `migrate --step` | each pending migration becomes its own batch |
+| `migrate:rollback` | `rollback` | reverts the last batch, newest migration first |
+| `migrate:rollback --step=2` | `rollback --step 2` | reverts the last 2 migrations, whatever their batch |
+| `migrate:rollback --batch=3` | `rollback --batch 3` | reverts batch 3 |
+| `migrate:reset` | `reset` | reverts every migration |
+| `migrate:refresh` | `refresh` | `reset`, then `migrate` |
+| `migrate:refresh --step=1` | `refresh --step 1` | reverts the last migration, then `migrate` |
+| `migrate:fresh` | `fresh` | drops every table, then `migrate` |
+
+- Each migration is reverted in its own transaction, together with its bookkeeping row (MySQL commits DDL implicitly, so there it is best effort). Before anything is reverted, all the files involved are checked: if one is missing, nothing is rolled back.
+- `fresh` drops **every table of the database** (the current schema on PostgreSQL), not only the ones created by migrations. Foreign keys are disabled while dropping: `PRAGMA foreign_keys` on SQLite, `FOREIGN_KEY_CHECKS` on MySQL, `CASCADE` on PostgreSQL. Views are not dropped, except that PostgreSQL's `CASCADE` removes views on the dropped tables.
+- `fresh` asks you to type `yes`. Without a terminal (CI, scripts), it refuses unless you pass `--force`.
+- A bookkeeping table created by an older version gets the `batch` column automatically. Every migration recorded before then counts as its own batch, so `rollback` keeps reverting those one at a time.
+- From Python: `MigrationRunner(dir).migrate(step=...)`, `.rollback(step=..., batch=...)`, `.reset()`, `.refresh(step=...)`, `.fresh()` and `.drop_all_tables()`. Each returns the names it applied, reverted or dropped.
 
 ---
 

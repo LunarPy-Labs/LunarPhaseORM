@@ -4,6 +4,7 @@ import importlib
 import os
 import sys
 from typing import List, Optional, Sequence
+from urllib.parse import urlsplit
 
 from lunarphase.core.model import Model, ModelBase
 from lunarphase.db.engine import DatabaseEngine, create_engine, get_engine
@@ -41,10 +42,64 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
 
-    subparsers.add_parser("migrate", parents=[common], help="Apply pending database migrations")
-    subparsers.add_parser("rollback", parents=[common], help="Rollback the last applied migration")
-    subparsers.add_parser("status", parents=[common], help="Show migration status")
+    migrate = subparsers.add_parser("migrate", parents=[common], help="Apply pending migrations as one batch")
+    migrate.add_argument("--step", action="store_true", help="Record each migration as its own batch")
+
+    rollback = subparsers.add_parser(
+        "rollback", aliases=["migrate:rollback"], parents=[common],
+        help="Roll back the last batch of migrations",
+    )
+    which = rollback.add_mutually_exclusive_group()
+    which.add_argument("--step", type=_positive_int, help="Roll back the last N migrations instead")
+    which.add_argument("--batch", type=_positive_int, help="Roll back this batch number instead")
+
+    subparsers.add_parser("reset", aliases=["migrate:reset"], parents=[common], help="Roll back all migrations")
+    refresh = subparsers.add_parser(
+        "refresh", aliases=["migrate:refresh"], parents=[common],
+        help="Roll back all migrations (or the last N with --step), then migrate",
+    )
+    refresh.add_argument("--step", type=_positive_int, help="Roll back only the last N migrations")
+    fresh = subparsers.add_parser(
+        "fresh", aliases=["migrate:fresh"], parents=[common],
+        help="Drop EVERY table in the database, then migrate",
+    )
+    fresh.add_argument("--force", action="store_true", help="Do not ask for confirmation")
+    subparsers.add_parser("status", aliases=["migrate:status"], parents=[common], help="Show migration status")
     return parser
+
+
+def _positive_int(value: str) -> int:
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError(f"must be at least 1, got {value}")
+    return number
+
+
+# Laravel-style aliases -> command names.
+_ALIASES = {
+    "migrate:rollback": "rollback", "migrate:reset": "reset", "migrate:refresh": "refresh",
+    "migrate:fresh": "fresh", "migrate:status": "status",
+}
+
+
+def _describe_database(url: Optional[str], engine: DatabaseEngine) -> str:
+    """The database for a confirmation prompt, without credentials."""
+    if not url:
+        return engine.dialect
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    if parts.port:
+        host += f":{parts.port}"
+    return f"{parts.scheme}://{host}{parts.path}"
+
+
+def _confirm_fresh(where: str) -> bool:
+    if not sys.stdin.isatty():
+        _error("fresh drops every table; pass --force to run it non-interactively.")
+        return False
+    answer = input(f"This drops EVERY table in {where}, including tables not created by migrations. "
+                   "Type 'yes' to continue: ")
+    return answer.strip().lower() == "yes"
 
 
 def discover_models(module_names: Sequence[str]) -> List[type]:
@@ -91,9 +146,10 @@ async def run_cli(argv: Optional[Sequence[str]] = None) -> int:
 
     migrations_dir = args.migrations_dir or os.environ.get(ENV_MIGRATIONS_DIR) or MIGRATIONS_DIR
     runner = MigrationRunner(migrations_dir=migrations_dir)
+    command = _ALIASES.get(args.command, args.command)
 
     try:
-        if args.command == "make:migration":
+        if command == "make:migration":
             module_names = args.models or [
                 m.strip() for m in os.environ.get(ENV_MODELS, "").split(",") if m.strip()
             ]
@@ -105,17 +161,26 @@ async def run_cli(argv: Optional[Sequence[str]] = None) -> int:
                 _error(f"no Model subclasses found in: {', '.join(module_names)}")
                 return 2
             await runner.make_migration(args.name, models)
-        elif args.command == "migrate":
-            await runner.migrate()
-        elif args.command == "rollback":
-            await runner.rollback()
-        elif args.command == "status":
+        elif command == "migrate":
+            await runner.migrate(step=args.step)
+        elif command == "rollback":
+            await runner.rollback(step=args.step, batch=args.batch)
+        elif command == "reset":
+            await runner.reset()
+        elif command == "refresh":
+            await runner.refresh(step=args.step)
+        elif command == "fresh":
+            if not args.force and not _confirm_fresh(_describe_database(url, engine)):
+                print("Cancelled.")
+                return 2
+            await runner.fresh()
+        elif command == "status":
             applied, pending = await runner.status()
             print("\n--- LunarPhaseORM Migration Status ---")
             if not applied and not pending:
                 print("No migrations found.")
             for r in applied:
-                print(f" [X] {r['name']} (applied: {r['applied_at']})")
+                print(f" [X] {r['name']} (batch {r['batch']}, applied: {r['applied_at']})")
             for name in pending:
                 print(f" [ ] {name} (pending)")
             print("--------------------------------------\n")

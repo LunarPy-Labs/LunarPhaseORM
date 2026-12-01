@@ -304,6 +304,13 @@ lunarphase make:migration "create_users_table"
 # Apply pending migrations
 lunarphase migrate
 
-# Rollback last migration
-lunarphase rollback
+# Roll back the last batch (everything the last `migrate` applied)
+lunarphase rollback               # also: rollback --step 2, rollback --batch 3
+
+# Roll back everything / roll back and migrate again / drop every table and migrate
+lunarphase reset
+lunarphase refresh                # also: refresh --step 1
+lunarphase fresh                  # asks for confirmation; --force in scripts
 ```
+
+Laravel-style names work too: `migrate:rollback`, `migrate:reset`, `migrate:refresh`, `migrate:fresh`, `migrate:status`.
