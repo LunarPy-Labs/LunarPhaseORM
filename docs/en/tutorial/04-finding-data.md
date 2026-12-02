@@ -28,7 +28,9 @@ Then create `sample_data.py`. It adds three authors and six posts, using only wh
 --8<-- "docs_src/tutorial/blog/sample_data.py"
 ```
 
-Notice `author_id=ada.id`: a post is linked to its author by storing the author's `id` in the foreign key column.
+- Notice `author_id=ada.id`: a post is linked to its author by storing the author's `id` in the foreign key column.
+- `add_sample_data()` is a normal async function, so other programs can import and call it.
+- The last lines make the file runnable on its own as well: `python sample_data.py` fills an empty database. The line `if __name__ == "__main__":` is true only when you run the file directly, not when another file imports it.
 
 The program of this chapter, `finding_data.py`, calls `add_sample_data()` first, then asks its questions. The whole file is at the [end of this chapter](#the-whole-program).
 
@@ -233,4 +235,4 @@ To run it again, start with `lunarphase fresh --force`, because the sample data 
 
 **Summary:** you filtered with `where()`, combined conditions with commas (AND) and `or_()` (OR), used comparison and pattern operators, sorted with `order_by()`, limited with `limit()`, counted with `count()` and `exists()`, paginated with `paginate()`, and reused a query.
 
-**Next:** more chapters are on the way (relations, transactions, a FastAPI app, testing). Until then, continue with [Relations & Auto-Batching](../relations-and-batching.md) and the [Query Builder](../query-builder.md) reference.
+**Next:** [5. Relations between tables](05-relations.md), where posts and authors get connected as objects. For every query option, see the [Query Builder](../query-builder.md) reference.

@@ -1,0 +1,19 @@
+[lunarphase.sql] BEGIN
+[lunarphase.sql] UPDATE posts SET author_id = ? WHERE posts.author_id = ?  (2, 3)
+Moved 2 posts
+[lunarphase.sql] ROLLBACK
+Error: the server crashed
+Linus still has 2 posts
+Authors: 3
+Moved 2 posts
+Grace now has 4 posts
+Authors: 2
+[lunarphase.sql] SELECT * FROM posts WHERE posts.published = ?  (False,)
+[lunarphase.sql] BEGIN
+[lunarphase.sql] UPDATE posts SET published = ? WHERE id = ?  -- 2 parameter sets
+[lunarphase.sql] COMMIT
+Drafts left: 0
+Same object? True
+Error: invalid input
+Title in memory: Notes on the Analytical Engine
+Title in the database: Notes on the Analytical Engine

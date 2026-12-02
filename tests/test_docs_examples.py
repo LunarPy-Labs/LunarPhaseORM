@@ -1,9 +1,10 @@
 """The tutorial's code and output, exactly as the docs show them.
 
 The tutorial pages include files from docs_src/tutorial/ with pymdownx
-snippets: the scripts the reader runs (blog/) and what they print (output/).
-This test follows the tutorial step by step in a fresh project directory and
-compares every printed line with the files in output/, so the docs fail CI
+snippets: the scripts the reader writes (blog/), the version of models.py
+each chapter uses (models/), and what the commands print (output/). These
+tests follow the tutorial step by step in a fresh project directory and
+compare every printed line with the files in output/, so the docs fail CI
 when the library changes what they show.
 
 After an intended change, rewrite the expected output with:
@@ -13,6 +14,7 @@ After an intended change, rewrite the expected output with:
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -23,16 +25,20 @@ TUTORIAL = Path(__file__).resolve().parent.parent / "docs_src" / "tutorial"
 OUTPUT = TUTORIAL / "output"
 UPDATE = os.environ.get("UPDATE_DOCS_OUTPUT") == "1"
 CLI = [sys.executable, "-c", "from lunarphase.cli.main import cli_entrypoint; cli_entrypoint()"]
+# Rolling back chapter 6 drops a column, which SQLite supports from 3.35 on
+# (chapter 6 says so under "Common mistakes").
+SQLITE_DROP_COLUMN = sqlite3.sqlite_version_info >= (3, 35)
 
 # Values that change on every run, replaced by the ones the docs show.
-TIMESTAMP = "1796199783"
-APPLIED_AT = "2026-12-02 08:23:03"
+TIMESTAMPS = {"create_blog_tables": "1796199783", "add_tags_and_views": "1796200670"}
+APPLIED_AT = {"create_blog_tables": "2026-12-02 08:23:03", "add_tags_and_views": "2026-12-02 08:37:50"}
 
 
 def normalise(text):
-    text = re.sub(r"\b\d{10}(?=_create_blog_tables)", TIMESTAMP, text)
-    text = re.sub(r"Timestamp: \d+", f"Timestamp: {TIMESTAMP}", text)
-    return re.sub(r"applied: \d{4}-\d\d-\d\d \d\d:\d\d:\d\d", f"applied: {APPLIED_AT}", text)
+    for name, stamp in TIMESTAMPS.items():
+        text = re.sub(rf"\b\d{{10}}_{name}\b", f"{stamp}_{name}", text)
+        text = re.sub(rf"({stamp}_{name}\.py \(batch \d+, applied: )[^)]*\)", rf"\g<1>{APPLIED_AT[name]})", text)
+    return text
 
 
 class Project:
@@ -45,6 +51,13 @@ class Project:
             if not key.startswith("LUNARPHASE_") or key == "LUNARPHASE_DISABLE_RUST"
         }
         self.env.update(LUNARPHASE_DATABASE_URL="sqlite:///blog.db", LUNARPHASE_MODELS="models")
+        for script in (TUTORIAL / "blog").glob("*.py"):
+            shutil.copy(script, path)
+
+    def use_models(self, chapter):
+        """The reader edits models.py: copy the version this chapter shows."""
+        shutil.copy(TUTORIAL / "models" / f"{chapter}.py", self.path / "models.py")
+        shutil.rmtree(self.path / "__pycache__", ignore_errors=True)
 
     def run(self, *command):
         done = subprocess.run(command, cwd=self.path, env=self.env, capture_output=True, text=True, timeout=120)
@@ -57,6 +70,10 @@ class Project:
     def lunarphase(self, *args):
         return self.run(*CLI, *args)
 
+    def migration(self, name):
+        [path] = (self.path / "migrations").glob(f"*_{name}.py")
+        return re.sub(r"Timestamp: \d+", f"Timestamp: {TIMESTAMPS[name]}", path.read_text())
+
 
 def expect(name, actual):
     path = OUTPUT / name
@@ -65,22 +82,17 @@ def expect(name, actual):
     assert actual == path.read_text(), f"output of {name} changed; see the module docstring"
 
 
-@pytest.fixture
-def project(tmp_path):
-    for script in (TUTORIAL / "blog").glob("*.py"):
-        shutil.copy(script, tmp_path)
-    return Project(tmp_path)
+def test_tutorial(tmp_path):
+    project = Project(tmp_path)
 
-
-def test_tutorial(project):
     # 1. Your first program
     expect("hello.txt", project.python("hello.py"))
 
     # 2. Models and migrations
+    project.use_models("02")
     expect("status-empty.txt", project.lunarphase("status"))
     expect("make-migration.txt", project.lunarphase("make:migration", "create_blog_tables"))
-    [migration] = (project.path / "migrations").glob("*_create_blog_tables.py")
-    expect("migration-file.py.txt", normalise(migration.read_text()))
+    expect("migration-file.py.txt", project.migration("create_blog_tables"))
     expect("migrate.txt", project.lunarphase("migrate"))
     expect("status-applied.txt", project.lunarphase("status"))
 
@@ -90,3 +102,39 @@ def test_tutorial(project):
     # 4. Finding data, starting from an empty database
     expect("fresh.txt", project.lunarphase("fresh", "--force"))
     expect("finding-data.txt", project.python("finding_data.py"))
+
+    # 5. Relations: new attributes, no new columns
+    project.use_models("05")
+    expect("make-migration-relations.txt", project.lunarphase("make:migration", "add_relations"))
+    project.lunarphase("fresh", "--force")
+    expect("relations.txt", project.python("relations.py"))
+
+    # 6. Changing models: a new column and two new tables
+    project.use_models("06")
+    expect("make-migration-tags.txt", project.lunarphase("make:migration", "add_tags_and_views"))
+    expect("migration-tags-file.py.txt", project.migration("add_tags_and_views"))
+    expect("migrate-tags.txt", project.lunarphase("migrate"))
+    expect("status-tags.txt", project.lunarphase("status"))
+    if SQLITE_DROP_COLUMN:
+        expect("rollback.txt", project.lunarphase("rollback"))
+        expect("status-rolled-back.txt", project.lunarphase("status"))
+        project.lunarphase("migrate")
+    expect("fresh-tags.txt", project.lunarphase("fresh", "--force"))
+    expect("tags.txt", project.python("tags.py"))
+
+    # 7. Transactions and the Unit of Work
+    project.lunarphase("fresh", "--force")
+    expect("transactions.txt", project.python("transactions.py"))
+
+
+def test_tutorial_web_api(tmp_path):
+    """Chapter 8. Runs where the web extras are installed (the CI integrations job)."""
+    pytest.importorskip("fastapi")
+    pytest.importorskip("httpx")
+    project = Project(tmp_path)
+    project.use_models("06")
+    shutil.copy(TUTORIAL / "api_calls.py", tmp_path)
+    project.lunarphase("make:migration", "create_blog_tables")
+    project.lunarphase("migrate")
+    expect("sample-data.txt", project.python("sample_data.py"))
+    expect("api-calls.txt", project.python("api_calls.py"))

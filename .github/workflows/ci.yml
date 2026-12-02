@@ -215,6 +215,7 @@ jobs:
       CORE_INTEGRATION_TESTS: >-
         tests/test_pydantic_schemas.py tests/test_asgi_integration.py
         tests/test_fastapi_integration.py tests/test_sanic_integration.py
+        tests/test_docs_examples.py
 
     steps:
       - uses: actions/checkout@v5

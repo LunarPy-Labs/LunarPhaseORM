@@ -31,7 +31,7 @@ A **model** is a Python class that describes one table. Each part of the table h
 Create `models.py` in the `blog` folder:
 
 ```python title="models.py"
---8<-- "docs_src/tutorial/blog/models.py"
+--8<-- "docs_src/tutorial/models/02.py"
 ```
 
 Here is what each part means.

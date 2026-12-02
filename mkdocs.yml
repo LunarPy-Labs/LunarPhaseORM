@@ -55,6 +55,10 @@ plugins:
             2. Models and migrations: 2. Model dan migrasi
             3. Create, read, update, delete: 3. Membuat, membaca, mengubah, menghapus
             4. Finding data: 4. Mencari data
+            5. Relations between tables: 5. Relasi antar tabel
+            6. Changing your models: 6. Mengubah model
+            7. Transactions: 7. Transaksi
+            8. A web API with FastAPI: 8. API web dengan FastAPI
             Guides and reference: Panduan dan referensi
 
 markdown_extensions:
@@ -74,6 +78,7 @@ markdown_extensions:
   - pymdownx.highlight:
       anchor_linenums: true
   - pymdownx.inlinehilite
+  - pymdownx.keys
   - pymdownx.snippets:
       # Code in the tutorial comes from docs_src/, which the test suite runs
       # (tests/test_docs_examples.py), so the docs cannot drift from the code.
@@ -91,6 +96,10 @@ nav:
       - 2. Models and migrations: tutorial/02-models-and-migrations.md
       - 3. Create, read, update, delete: tutorial/03-crud.md
       - 4. Finding data: tutorial/04-finding-data.md
+      - 5. Relations between tables: tutorial/05-relations.md
+      - 6. Changing your models: tutorial/06-changing-models.md
+      - 7. Transactions: tutorial/07-transactions.md
+      - 8. A web API with FastAPI: tutorial/08-web-api.md
   - Guides and reference:
       - Getting Started: getting-started.md
       - Syntax Cheat Sheet: syntax-cheatsheet.md

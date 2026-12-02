@@ -15,7 +15,7 @@ It is *async*: every database call is `await`ed, so it fits modern Python web fr
 Describe your tables as classes:
 
 ```python title="models.py"
---8<-- "docs_src/tutorial/blog/models.py"
+--8<-- "docs_src/tutorial/models/02.py"
 ```
 
 Then work with them in Python:

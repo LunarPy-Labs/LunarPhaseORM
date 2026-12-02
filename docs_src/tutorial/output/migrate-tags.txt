@@ -1,0 +1,2 @@
+Applying migration: 1796200670_add_tags_and_views.py
+Successfully applied: 1796200670_add_tags_and_views.py (batch 2)

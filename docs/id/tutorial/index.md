@@ -28,8 +28,12 @@ Kode programnya sengaja ditulis dalam bahasa Inggris (nama variabel, data contoh
 | [2. Model dan migrasi](02-models-and-migrations.md) | Menggambarkan tabel sebagai class Python dan membuatnya dengan migrasi |
 | [3. Membuat, membaca, mengubah, menghapus](03-crud.md) | Menyimpan, memuat, mengubah, dan menghapus baris, serta melihat SQL yang dijalankan |
 | [4. Mencari data](04-finding-data.md) | Menyaring, menggabungkan kondisi, mengurutkan, menghitung, dan membagi hasil menjadi halaman |
+| [5. Relasi antar tabel](05-relations.md) | Berpindah dari postingan ke penulisnya dan sebaliknya, dan kenapa loop tidak menyebabkan query "N+1" |
+| [6. Mengubah model](06-changing-models.md) | Menambah kolom dan tabel, tag many-to-many, dan membatalkan migrasi |
+| [7. Transaksi](07-transactions.md) | Membuat beberapa perubahan berhasil atau gagal bersama-sama, dan membiarkan Unit of Work menyimpan untukmu |
+| [8. API web dengan FastAPI](08-web-api.md) | Membangun dan mencoba API kecil di atas semua yang sudah dipelajari |
 
-Bab-bab berikutnya sedang ditulis: relasi antar tabel, transaksi, API web dengan FastAPI, dan testing. Sementara itu, topik-topik tersebut sudah dibahas di [panduan dan referensi](../getting-started.md) (dalam bahasa Inggris).
+Bab tentang testing dan persiapan production sedang ditulis. Sementara itu, topik-topik tersebut sudah dibahas di [panduan dan referensi](../getting-started.md) (dalam bahasa Inggris).
 
 !!! tip "Sudah pernah memakai ORM?"
 

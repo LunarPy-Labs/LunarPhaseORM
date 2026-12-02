@@ -31,7 +31,7 @@ Database menyimpan data dalam **tabel**. Tabel mirip spreadsheet: setiap **kolom
 Buat `models.py` di folder `blog`:
 
 ```python title="models.py"
---8<-- "docs_src/tutorial/blog/models.py"
+--8<-- "docs_src/tutorial/models/02.py"
 ```
 
 Berikut arti setiap bagiannya.

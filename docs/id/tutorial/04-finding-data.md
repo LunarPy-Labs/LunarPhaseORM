@@ -28,7 +28,9 @@ Lalu buat `sample_data.py`. File ini menambahkan tiga penulis dan enam postingan
 --8<-- "docs_src/tutorial/blog/sample_data.py"
 ```
 
-Perhatikan `author_id=ada.id`: sebuah postingan dihubungkan dengan penulisnya dengan menyimpan `id` si penulis di kolom foreign key.
+- Perhatikan `author_id=ada.id`: sebuah postingan dihubungkan dengan penulisnya dengan menyimpan `id` si penulis di kolom foreign key.
+- `add_sample_data()` adalah async function biasa, jadi program lain bisa meng-import dan memanggilnya.
+- Baris-baris terakhir membuat file ini juga bisa dijalankan sendiri: `python sample_data.py` mengisi database yang kosong. Baris `if __name__ == "__main__":` hanya bernilai benar ketika file ini dijalankan langsung, bukan ketika di-import oleh file lain.
 
 Program di bab ini, `finding_data.py`, memanggil `add_sample_data()` lebih dulu, baru kemudian mengajukan pertanyaan-pertanyaannya. File lengkapnya ada di [akhir bab ini](#program-lengkapnya).
 
@@ -233,4 +235,4 @@ Untuk menjalankannya lagi, mulai dengan `lunarphase fresh --force`, karena data 
 
 **Ringkasan:** kamu menyaring dengan `where()`, menggabungkan kondisi dengan koma (AND) dan `or_()` (OR), memakai operator perbandingan dan pola, mengurutkan dengan `order_by()`, membatasi dengan `limit()`, menghitung dengan `count()` dan `exists()`, membagi halaman dengan `paginate()`, dan memakai ulang sebuah query.
 
-**Berikutnya:** bab-bab berikutnya sedang ditulis (relasi, transaksi, aplikasi FastAPI, testing). Sementara itu, lanjutkan ke [Relations & Auto-Batching](../relations-and-batching.md) dan referensi [Query Builder](../query-builder.md) (dalam bahasa Inggris).
+**Berikutnya:** [5. Relasi antar tabel](05-relations.md), tempat postingan dan penulis terhubung sebagai object. Untuk semua opsi query, lihat referensi [Query Builder](../query-builder.md) (dalam bahasa Inggris).

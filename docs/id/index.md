@@ -15,7 +15,7 @@ LunarPhaseORM bersifat *async*: setiap pemanggilan ke database ditulis dengan `a
 Gambarkan tabel-tabelmu sebagai class:
 
 ```python title="models.py"
---8<-- "docs_src/tutorial/blog/models.py"
+--8<-- "docs_src/tutorial/models/02.py"
 ```
 
 Lalu olah datanya dengan Python:

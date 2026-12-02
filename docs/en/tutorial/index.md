@@ -26,8 +26,12 @@ Every program and every output in this tutorial is run automatically by the proj
 | [2. Models and migrations](02-models-and-migrations.md) | Describe tables as Python classes and create them with migrations |
 | [3. Create, read, update, delete](03-crud.md) | Save, load, change and delete rows, and see the SQL that runs |
 | [4. Finding data](04-finding-data.md) | Filter, combine conditions, sort, count and split results into pages |
+| [5. Relations between tables](05-relations.md) | Go from a post to its author and back, and why loops do not cause "N+1" queries |
+| [6. Changing your models](06-changing-models.md) | Add columns and tables, many-to-many tags, and undo a migration |
+| [7. Transactions](07-transactions.md) | Make several changes succeed or fail together, and let a Unit of Work save for you |
+| [8. A web API with FastAPI](08-web-api.md) | Build and try a small API on top of everything above |
 
-More chapters are being written: relations between tables, transactions, a web API with FastAPI, and testing. Until then, the [guides and reference](../getting-started.md) cover these topics.
+Chapters on testing and on going to production are being written. Until then, the [guides and reference](../getting-started.md) cover these topics.
 
 !!! tip "Already know an ORM?"
 
