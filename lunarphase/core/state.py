@@ -1,12 +1,19 @@
-import copy
-from typing import Any, Dict, List
+"""Legacy per-instance state trackers. Deprecated: ``Model`` no longer uses them.
 
+Field values are plain instance attributes compared with a tuple snapshot
+(see ``lunarphase.core.model``). Every public name here warns and will be
+removed in 1.0.0.
+"""
+import copy
+from typing import TYPE_CHECKING, Any, Dict, List
+
+from lunarphase._deprecation import warn_deprecated
 from lunarphase._rust import rust_attr
 
-RustStateTracker = rust_attr(
+_RustStateTracker = rust_attr(
     "StateTracker", "get_snapshot_dict", "restore_snapshot", "revert_changes"
 )
-HAS_RUST_CORE = RustStateTracker is not None
+_HAS_RUST_CORE = _RustStateTracker is not None
 
 # Values of these exact types are immutable, so the snapshot can share them.
 # Everything else (dict, list, custom objects...) is deep-copied so in-place
@@ -33,7 +40,7 @@ def _differs(snapshot: Any, current: Any) -> bool:
 _MISSING = object()
 
 
-class PyStateTracker:
+class _PyStateTracker:
     """Pure Python StateTracker; semantics match the Rust implementation.
 
     A field is dirty when its current value differs (by ``==``) from the
@@ -85,8 +92,29 @@ class PyStateTracker:
         self._current = {k: _snapshot_copy(v) for k, v in self._snapshot.items()}
 
 
-def create_state_tracker():
+def _create_state_tracker():
     """Factory function returning RustStateTracker if available, otherwise PyStateTracker."""
-    if HAS_RUST_CORE:
-        return RustStateTracker()
-    return PyStateTracker()
+    if _HAS_RUST_CORE:
+        return _RustStateTracker()
+    return _PyStateTracker()
+
+
+_DEPRECATED = {
+    "PyStateTracker": lambda: _PyStateTracker,
+    "RustStateTracker": lambda: _RustStateTracker,
+    "HAS_RUST_CORE": lambda: _HAS_RUST_CORE,
+    "create_state_tracker": lambda: _create_state_tracker,
+}
+
+if TYPE_CHECKING:
+    PyStateTracker = _PyStateTracker
+    RustStateTracker: Any = _RustStateTracker
+    HAS_RUST_CORE: bool = _HAS_RUST_CORE
+    create_state_tracker = _create_state_tracker
+else:
+    def __getattr__(name: str) -> Any:
+        get = _DEPRECATED.get(name)
+        if get is None:
+            raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+        warn_deprecated(f"lunarphase.core.state.{name}", "Model keeps field values as plain attributes")
+        return get()

@@ -2,6 +2,9 @@ import pytest
 import time
 from lunarphase._lunarphase_rs import StateTracker, QueryCompiler, BatchAggregator, SchemaDiffEngine
 
+# Legacy classes, deprecated (tests/test_deprecations.py checks the warnings).
+pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning")
+
 def test_rust_core_module_import():
     tracker = StateTracker()
     assert tracker is not None

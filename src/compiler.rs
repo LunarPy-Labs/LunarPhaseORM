@@ -7,8 +7,12 @@ pub struct QueryCompiler;
 #[pymethods]
 impl QueryCompiler {
     #[new]
-    pub fn new() -> Self {
-        Self
+    pub fn new(py: Python<'_>) -> PyResult<Self> {
+        crate::warn_deprecated(
+            py,
+            c"QueryCompiler is deprecated and will be removed in 1.0.0; SQL is built in Python",
+        )?;
+        Ok(Self)
     }
 
     /// Formats placeholder based on database dialect: sqlite (?), postgres ($N), mysql (%s)

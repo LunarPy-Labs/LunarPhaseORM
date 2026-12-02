@@ -12,11 +12,12 @@ pub struct BatchAggregator {
 #[pymethods]
 impl BatchAggregator {
     #[new]
-    pub fn new() -> Self {
-        Self {
-            int_keys: FxHashSet::default(),
-            str_keys: FxHashSet::default(),
-        }
+    pub fn new(py: Python<'_>) -> PyResult<Self> {
+        crate::warn_deprecated(
+            py,
+            c"BatchAggregator is deprecated and will be removed in 1.0.0; the ORM does not use it",
+        )?;
+        Ok(Self::default())
     }
 
     /// Add an integer foreign key directly (Zero string formatting overhead)

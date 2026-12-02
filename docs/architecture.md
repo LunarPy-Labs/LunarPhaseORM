@@ -19,7 +19,7 @@ This page describes how LunarPhaseORM stores model state, turns database rows in
 +---------------------------------------------------------------+
 | Rust extension _lunarphase_rs (PyO3, abi3-py39):               |
 |   SchemaDiffEngine (migrations)                                |
-|   StateTracker / QueryCompiler / BatchAggregator (legacy)      |
+|   StateTracker / QueryCompiler / BatchAggregator (deprecated)  |
 +---------------------------------------------------------------+
 ```
 
@@ -68,7 +68,7 @@ An engine created with `replicas=[...]` holds one engine per replica. Its `fetch
 `_lunarphase_rs` is built with PyO3 against the stable ABI (`abi3-py39`), so a single wheel works on CPython 3.9 and newer.
 
 - **`SchemaDiffEngine`** compares model metadata with the live schema for `lunarphase make:migration`.
-- **`StateTracker`**, **`QueryCompiler`** and **`BatchAggregator`** are still exported, but the ORM no longer uses them.
+- **`StateTracker`**, **`QueryCompiler`** and **`BatchAggregator`** are **deprecated** and will be removed in 1.0.0. The ORM no longer uses them; creating one raises a `DeprecationWarning`, and so does using `lunarphase.core.state` (`PyStateTracker`, `create_state_tracker`, ...) or `RustQueryCompiler` / `HAS_RUST_COMPILER`.
   - Measurements showed that crossing the Python/Rust boundary on every attribute access, or for tiny string-building tasks, cost more than it saved. Details are in BENCHMARK.md.
 
 Set `LUNARPHASE_DISABLE_RUST=1` to run without the extension. Everything except the Rust classes themselves has a pure-Python implementation, and the test suite runs in both modes.

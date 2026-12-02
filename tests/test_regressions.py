@@ -36,7 +36,7 @@ from lunarphase import (
     set_engine,
 )
 from lunarphase.cli.main import run_cli
-from lunarphase.core.state import PyStateTracker
+from lunarphase.core.state import _PyStateTracker as PyStateTracker
 from lunarphase.db.engine import MySQLEngine, PostgresEngine, SQLiteEngine, _to_mysql_paramstyle
 from lunarphase.migrations.diff import MigrationDiff
 from lunarphase.migrations.schema import SchemaExtractor
@@ -134,8 +134,8 @@ SCHEMA = [
 ]
 
 TRACKERS = [pytest.param(PyStateTracker, id="python")]
-if state_module.RustStateTracker is not None:
-    TRACKERS.append(pytest.param(state_module.RustStateTracker, id="rust"))
+if state_module._RustStateTracker is not None:
+    TRACKERS.append(pytest.param(state_module._RustStateTracker, id="rust"))
 
 DIFF_MODES = [pytest.param(False, id="python")]
 if diff_module.RustSchemaDiffEngine is not None:
@@ -326,6 +326,7 @@ async def test_field_type_conversion_roundtrip(engine):
 # Critical 6: dirty tracking (Rust and Python must agree)
 # ---------------------------------------------------------------------------
 
+@pytest.mark.filterwarnings("ignore:StateTracker is deprecated:DeprecationWarning")
 @pytest.mark.parametrize("tracker_cls", TRACKERS)
 def test_tracker_detects_mutation_and_type_change(tracker_cls):
     t = tracker_cls()
@@ -346,6 +347,7 @@ def test_tracker_detects_mutation_and_type_change(tracker_cls):
     assert t.dirty_fields() == ["new"]
 
 
+@pytest.mark.filterwarnings("ignore:StateTracker is deprecated:DeprecationWarning")
 @pytest.mark.parametrize("tracker_cls", TRACKERS)
 def test_tracker_snapshot_restore_revert_and_order(tracker_cls):
     t = tracker_cls()

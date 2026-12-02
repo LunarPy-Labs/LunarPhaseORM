@@ -1,6 +1,9 @@
 import pytest
 from lunarphase._lunarphase_rs import StateTracker as RustStateTracker, QueryCompiler as RustQueryCompiler, BatchAggregator as RustBatchAggregator
-from lunarphase.core.state import PyStateTracker
+from lunarphase.core.state import _PyStateTracker as PyStateTracker
+
+# Legacy classes, deprecated (tests/test_deprecations.py checks the warnings).
+pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning")
 from lunarphase import Model, PrimaryKeyField, StringField, IntegerField
 
 class BenchUser(Model):

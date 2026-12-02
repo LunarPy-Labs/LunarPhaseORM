@@ -69,9 +69,9 @@ The speed-up is about 11× on in-memory SQLite. Against a networked database the
 
 Measured findings that changed the design:
 
-- **`StateTracker`.** Per instance, it used more memory than the pure-Python tracker (911 vs 587 bytes), and reads and writes were slower, because each one crossed the FFI boundary. It is still exported for compatibility, but `Model` no longer uses it.
-- **`QueryCompiler`.** Building a single `INSERT` statement took about 0.89 µs in Rust versus 0.29 µs in Python. Converting the arguments across the FFI boundary costs more than the work itself. INSERT/UPDATE/DELETE statements are now built in Python and cached.
-- **`BatchAggregator`.** Deduplicating 100,000 integer keys took 1.27 ms, against 1.16 ms for Python's built-in `set()`, which is also implemented in C. It is not used at runtime.
+- **`StateTracker`.** Per instance, it used more memory than the pure-Python tracker (911 vs 587 bytes), and reads and writes were slower, because each one crossed the FFI boundary. `Model` no longer uses it; it is deprecated and will be removed in 1.0.0.
+- **`QueryCompiler`.** Building a single `INSERT` statement took about 0.89 µs in Rust versus 0.29 µs in Python. Converting the arguments across the FFI boundary costs more than the work itself. INSERT/UPDATE/DELETE statements are now built in Python and cached. Deprecated; removed in 1.0.0.
+- **`BatchAggregator`.** Deduplicating 100,000 integer keys took 1.27 ms, against 1.16 ms for Python's built-in `set()`, which is also implemented in C. It is not used at runtime. Deprecated; removed in 1.0.0.
 - **`SchemaDiffEngine`.** Still used for migration diffs. It is not on a hot path.
 
 **Retracted figures.** Earlier versions of this document claimed 86% lower memory for `StateTracker` and a 38.8× speed-up for `BatchAggregator`. Both are withdrawn:

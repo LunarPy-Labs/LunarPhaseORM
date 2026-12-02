@@ -74,7 +74,8 @@ May - Jun               Jul - Aug           Sep - Oct           Nov - Dec       
   - [x] Savepoints for nested transactions.
 - **Priority 3:**
   - [x] Connection pool settings and read replicas.
-  - [ ] Benchmark suite against other ORMs in CI; deprecate the unused Rust classes (`StateTracker`, `QueryCompiler`, `BatchAggregator`).
+  - [ ] Benchmark suite against other ORMs in CI.
+  - [x] Deprecate the unused Rust classes (`StateTracker`, `QueryCompiler`, `BatchAggregator`); removed in 1.0.0.
 
 ---
 

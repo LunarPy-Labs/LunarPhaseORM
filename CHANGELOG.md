@@ -51,6 +51,11 @@ Measured with `benchmarks/orm_benchmark.py`; see [BENCHMARK.md](BENCHMARK.md) fo
 - MySQL connections set the `FOUND_ROWS` client flag, so `engine.execute()` and `query.update()` return the number of rows an `UPDATE` matched, as on SQLite and PostgreSQL. MySQL previously counted only rows whose values changed.
 - Linux wheels target manylinux2014 (glibc 2.17). Since 0.1.3 the x86_64 wheel required glibc 2.34 or newer. Older distributions (Ubuntu 20.04, Debian 11, Amazon Linux 2, RHEL 8) therefore fell back to the source distribution and needed a Rust toolchain to install.
 
+### Deprecated
+
+- The Rust classes `StateTracker`, `QueryCompiler` and `BatchAggregator`, which the ORM no longer uses (see BENCHMARK.md), will be removed in 1.0.0. Creating one raises a `DeprecationWarning`.
+- For the same reason, `lunarphase.core.state` (`PyStateTracker`, `RustStateTracker`, `HAS_RUST_CORE`, `create_state_tracker`) and `RustQueryCompiler` / `HAS_RUST_COMPILER` in `lunarphase.core.model` and `lunarphase.query.builder` warn when used and will be removed in 1.0.0. `SchemaDiffEngine` stays.
+
 ### Added
 
 - **Query builder (roadmap phase 7):**

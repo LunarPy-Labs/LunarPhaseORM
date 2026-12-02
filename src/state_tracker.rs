@@ -69,8 +69,12 @@ impl StateTracker {
 #[pymethods]
 impl StateTracker {
     #[new]
-    pub fn new() -> Self {
-        Self::default()
+    pub fn new(py: Python<'_>) -> PyResult<Self> {
+        crate::warn_deprecated(
+            py,
+            c"StateTracker is deprecated and will be removed in 1.0.0; Model no longer uses it",
+        )?;
+        Ok(Self::default())
     }
 
     pub fn set_initial_state(&mut self, py: Python<'_>, data: &Bound<'_, PyDict>) -> PyResult<()> {

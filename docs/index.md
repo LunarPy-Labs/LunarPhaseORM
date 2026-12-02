@@ -23,8 +23,8 @@ The framework combines an Active Record interface (`model.save()`, `Model.create
 +-------------------------------------------------------------------+
 |               Native Rust Extension (_lunarphase_rs)              |
 |  - SchemaDiffEngine (Model vs Database DDL Comparison)            |
-|  - StateTracker / QueryCompiler / BatchAggregator (legacy, unused |
-|    by the ORM; see Core Architecture)                             |
+|  - StateTracker / QueryCompiler / BatchAggregator (deprecated,    |
+|    unused by the ORM; removed in 1.0.0)                           |
 +-------------------------------------------------------------------+
 ```
 
@@ -45,8 +45,8 @@ The framework combines an Active Record interface (`model.save()`, `Model.create
 |---|---|---|
 | [`lunarphase.core.model`](models-and-fields.md) | Metaclass attribute registration and Active Record API | `ModelBase`, `Model` |
 | [`lunarphase.core.fields`](models-and-fields.md) | Attribute descriptors and AST expression construction | `FieldDescriptor`, `PrimaryKeyField`, `StringField`, `IntegerField` |
-| [`lunarphase.core.state`](architecture.md) | Legacy state trackers (no longer used by `Model`) | `StateTracker` (Rust), `PyStateTracker` |
+| [`lunarphase.core.state`](architecture.md) | Deprecated state trackers (no longer used by `Model`; removed in 1.0.0) | `StateTracker` (Rust), `PyStateTracker` |
 | [`lunarphase.query.builder`](query-builder.md) | AST compilation and parameter binding | `QueryBuilder`, `ColumnRef`, `BinaryOp` |
-| [`lunarphase.query.batcher`](relations-and-batching.md) | Event loop micro-task batching scheduler | `DeferredAutoBatcher`, `BatchAggregator` |
+| [`lunarphase.query.batcher`](relations-and-batching.md) | Event loop micro-task batching scheduler | `DeferredAutoBatcher` |
 | [`lunarphase.core.uow`](unit-of-work.md) | Transaction boundaries and identity mapping | `UnitOfWork`, `IdentityMap` |
 | [`lunarphase.migrations`](migrations-cli.md) | Schema extraction, diffing, and CLI execution | `SchemaDiffEngine`, `MigrationRunner`, `CLI` |
