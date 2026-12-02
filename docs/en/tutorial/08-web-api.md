@@ -287,4 +287,4 @@ response sent   ◀── only after the commit succeeded
 
 **Summary:** you built a FastAPI application whose schemas come from your model, read rows with `get_or_404()`, created and validated new ones, changed rows without calling `save()` thanks to the per-request Unit of Work, deleted rows with `register_deleted()`, and tried everything from the browser.
 
-**Next:** [9. Testing and sample data](09-testing.md), where the API gets automated tests. For Litestar, Sanic, Starlette and more options, see [Web Frameworks](../web-frameworks.md).
+**Next:** [9. Testing and sample data](09-testing.md), where the API gets automated tests. For Litestar, Sanic, Starlette and more options, see [Web frameworks](../web-frameworks.md).

@@ -214,4 +214,4 @@ Kamu tidak membutuhkan ini untuk memulai. Lihat [Read Replicas](../getting-start
 
 - [Cara kerjanya](../concepts/how-it-works.md) menjelaskan apa yang terjadi di dalam LunarPhaseORM.
 - [Glosarium](../concepts/glossary.md) berisi istilah-istilah yang dipakai di dokumentasi ini.
-- Panduan dan referensi (dalam bahasa Inggris) membahas setiap fitur secara detail: [Query Builder](../query-builder.md), [Relations](../relations-and-batching.md), [Unit of Work](../unit-of-work.md), [Migrations & CLI](../migrations-cli.md), [Web Frameworks](../web-frameworks.md), dan [Database Differences](../database-differences.md).
+- Panduan (dalam bahasa Inggris) membahas setiap fitur secara detail: [Querying](../query-builder.md), [Relations](../relations-and-batching.md), [Transactions and the Unit of Work](../unit-of-work.md), [Migrations](../migrations-cli.md), [Web frameworks](../web-frameworks.md), dan [Database differences](../database-differences.md).

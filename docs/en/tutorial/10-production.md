@@ -214,4 +214,4 @@ You do not need this to start. See [Read Replicas](../getting-started.md#read-re
 
 - [How it works](../concepts/how-it-works.md) explains what happens inside LunarPhaseORM.
 - The [Glossary](../concepts/glossary.md) lists the terms used in these docs.
-- The guides and reference cover every feature in detail: [Query Builder](../query-builder.md), [Relations](../relations-and-batching.md), [Unit of Work](../unit-of-work.md), [Migrations & CLI](../migrations-cli.md), [Web Frameworks](../web-frameworks.md) and [Database Differences](../database-differences.md).
+- The guides cover every feature in detail: [Querying](../query-builder.md), [Relations](../relations-and-batching.md), [Transactions and the Unit of Work](../unit-of-work.md), [Migrations](../migrations-cli.md), [Web frameworks](../web-frameworks.md) and [Database differences](../database-differences.md).

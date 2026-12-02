@@ -1,6 +1,14 @@
-# Web Frameworks
+# Web frameworks
 
-LunarPhaseORM can give every HTTP request its own `UnitOfWork`. Within a request:
+This guide connects LunarPhaseORM to FastAPI, Litestar, Sanic, Starlette and any other ASGI framework, and explains exactly when each request's changes are saved.
+
+!!! tip "New to LunarPhaseORM?"
+
+    [Chapter 8](tutorial/08-web-api.md) of the tutorial builds a FastAPI application step by step, and [chapter 9](tutorial/09-testing.md) tests it.
+
+---
+
+LunarPhaseORM gives every HTTP request its own `UnitOfWork`. Within a request:
 
 - queries share one identity map, so each row is one object;
 - instances loaded in the request are tracked, and changes to them are saved without calling `save()`;
@@ -13,7 +21,7 @@ LunarPhaseORM can give every HTTP request its own `UnitOfWork`. Within a request
 | Litestar | `LunarPhasePlugin`: `pip install "lunarphase-orm[litestar]"` |
 | Sanic | `setup(app)`: `pip install "lunarphase-orm[sanic]"` |
 
-See [Models & Fields](models-and-fields.md#5-pydantic-schemas-modelto_pydantic) for request and response schemas generated with `Model.to_pydantic()`.
+See [Models and fields](models-and-fields.md#pydantic-schemas-to_pydantic) for request and response schemas generated with `Model.to_pydantic()`.
 
 ### Supported versions
 

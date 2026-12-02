@@ -1,54 +1,88 @@
-# Getting Started Tutorial
+# Connecting to a database
 
-Welcome to **LunarPhaseORM**! This step-by-step tutorial guides you through setting up your environment, connecting to a database engine, defining models, performing CRUD operations, and building a full runnable application.
+This guide covers everything between your program and the database server: drivers, URLs, the engine and its options, logging, connection pools, read replicas and type hints.
 
----
+!!! tip "New to LunarPhaseORM?"
 
-## 1. Installation
-
-Install **LunarPhaseORM** from PyPI using `pip`:
-
-```bash
-pip install lunarphase-orm               # SQLite support (aiosqlite) included
-pip install "lunarphase-orm[postgres]"   # + asyncpg for PostgreSQL
-pip install "lunarphase-orm[mysql]"      # + aiomysql for MySQL
-```
-
-### Installation Verification
-
-Verify the package installation in Python:
-
-```python
-import lunarphase
-print(lunarphase.__version__)
-# Output: 0.2.0
-```
+    Start with the [tutorial](tutorial/index.md). [Chapter 1](tutorial/01-first-program.md) installs LunarPhaseORM and connects to a database step by step.
 
 ---
 
-## 2. Database Connection Setup
+## Install a driver
 
-LunarPhaseORM connects to databases via async drivers (`aiosqlite`, `asyncpg`, `aiomysql`). Initialize your engine using `create_engine()`:
+| Database | Install | Driver |
+|---|---|---|
+| SQLite | `pip install lunarphase-orm` | aiosqlite, always included |
+| PostgreSQL | `pip install "lunarphase-orm[postgres]"` | asyncpg |
+| MySQL | `pip install "lunarphase-orm[mysql]"` | aiomysql, plus `cryptography` for MySQL 8's default authentication |
+
+## Database URLs
+
+| Database | URL forms |
+|---|---|
+| SQLite | `sqlite:///app.db` (relative to the current folder), `sqlite:////var/data/app.db` (absolute: four slashes), `sqlite:///:memory:` (in memory, gone when the engine disconnects) |
+| PostgreSQL | `postgresql://user:password@host:5432/dbname`; `postgres://` and `postgresql+asyncpg://` work too |
+| MySQL | `mysql://user:password@host:3306/dbname`; `mysql+aiomysql://` works too |
+
+- The port can be left out when it is the default (5432, 3306).
+- Special characters in the user name or password must be percent-encoded: `urllib.parse.quote(password, safe="")` turns `p@ss` into `p%40ss`.
+- An unsupported scheme raises `ValueError`.
+
+## Create the engine
 
 ```python
 from lunarphase import create_engine
 
-# SQLite (In-Memory for testing/prototyping)
-engine = create_engine("sqlite:///:memory:")
-
-# SQLite (File-based database)
-engine = create_engine("sqlite:///app.db")
-
-# PostgreSQL
-engine = create_engine("postgres://user:password@localhost:5432/my_database")
-
-# MySQL
-engine = create_engine("mysql://user:password@localhost:3306/my_database")
+engine = create_engine("postgresql://app:secret@localhost/app")
 ```
 
----
+- **`create_engine()` makes the engine the default.** Models use the default engine, so queries need no engine argument. `set_engine(engine)` switches the default later, and `get_engine()` returns it.
+- **Connecting is automatic.** The first query opens the connection (or the pool). `await engine.disconnect()` closes it; do that when your program ends.
+- **`async with`** connects at the start of the block and disconnects at the end, which suits scripts:
 
-### Seeing the SQL (`echo=True`)
+    ```python
+    async with create_engine("sqlite:///app.db") as engine:
+        ...
+    ```
+
+- **Web frameworks** connect at startup and disconnect at shutdown for you ([Web frameworks](web-frameworks.md)).
+- **Several databases:** queries always use the default engine. `save()` and `delete()` accept `engine=` to write through another one.
+
+### Options
+
+```python
+engine = create_engine(
+    url,
+    echo=False,           # print every statement (see below)
+    pool_size=None,       # PostgreSQL / MySQL: maximum connections (default 10)
+    pool_min_size=None,   # connections kept open
+    pool_recycle=None,    # seconds: renew connections
+    connect_timeout=None, # seconds to wait for a new connection
+    connect_args=None,    # anything else for the driver
+    replicas=None,        # read replica URLs
+    sticky=True,          # after a write, read from the primary
+)
+```
+
+Each option is explained below: [echo](#seeing-the-sql), [pools](#connection-pools), [replicas](#read-replicas).
+
+## Run SQL yourself
+
+The engine runs SQL directly when you need something the query builder does not offer:
+
+```python
+rows = await engine.fetch_all("SELECT id, name FROM users WHERE age > ?", (18,))   # list of dicts
+row = await engine.fetch_one("SELECT COUNT(*) AS n FROM users")                     # dict or None
+await engine.execute("UPDATE users SET active = ? WHERE last_login < ?", (False, cutoff))
+await engine.execute_many("INSERT INTO tags (name) VALUES (?)", [("a",), ("b",)])
+```
+
+- Write `?` placeholders on every database; they become `$1` on PostgreSQL and `%s` on MySQL.
+- Pass values as parameters, never by formatting them into the SQL string.
+- To get model objects from your own SQL, use `await User.raw(sql, params)` ([Querying](query-builder.md#subqueries-and-raw-sql)).
+- `engine.transaction()` groups statements ([Transactions](unit-of-work.md)).
+
+## Seeing the SQL
 
 Pass `echo=True` to print every statement LunarPhaseORM sends, with its parameters, plus `BEGIN` / `COMMIT` / `ROLLBACK`:
 
@@ -63,17 +97,16 @@ engine = create_engine("sqlite:///app.db", echo=True)   # or later: engine.echo 
 - The output is the SQL the driver receives, so placeholders are `$1` on PostgreSQL and `%s` on MySQL. Parameter lists longer than 500 characters are shortened.
 - Statements go to the standard `logging` logger `lunarphase.sql`. `echo=True` logs them at `INFO` and prints to stdout when your application has not configured logging. Without `echo`, you can still see them by enabling `DEBUG` for that logger:
 
-  ```python
-  import logging
-  logging.getLogger("lunarphase.sql").setLevel(logging.DEBUG)
-  ```
+    ```python
+    import logging
+    logging.getLogger("lunarphase.sql").setLevel(logging.DEBUG)
+    ```
 
 - The CLI accepts `--echo` as well: `lunarphase migrate --echo`.
 - Parameters are logged as given, so avoid `echo=True` in production when they include personal data or secrets.
+- Other messages, such as an unreachable replica, go to the `lunarphase` logger.
 
----
-
-### Connection Pools
+## Connection pools
 
 PostgreSQL and MySQL engines keep a pool of connections. Size and tune it with `create_engine()`:
 
@@ -96,10 +129,12 @@ engine = create_engine(
 | `connect_timeout` | `timeout` | `connect_timeout` | 60 s |
 | `connect_args` | other keyword arguments, e.g. `ssl`, `command_timeout`, `server_settings` | other keyword arguments, e.g. `ssl`, `charset` | |
 
+- Each process has its own pool. With several workers (`uvicorn --workers 4`), the total is workers × `pool_size`; keep it below the database's connection limit ([Going to production](tutorial/10-production.md#the-connection-pool)).
 - SQLite uses a single connection, so the pool options are accepted and ignored there (the same code can run on SQLite in tests). `connect_args` go to `aiosqlite.connect()`, e.g. `{"timeout": 10}`.
 - Values that come from the URL (host, user, database) or that LunarPhaseORM manages (`autocommit` on MySQL, `isolation_level` on SQLite) cannot be set in `connect_args`.
+- **PgBouncer and cloud poolers** in transaction mode conflict with asyncpg's prepared statement cache. Turn the cache off with `connect_args={"statement_cache_size": 0}`, or use PgBouncer 1.21+ with `max_prepared_statements` set.
 
-### Read Replicas
+## Read replicas
 
 Send reads to replicas and everything else to the primary:
 
@@ -110,16 +145,14 @@ engine = create_engine(
 )
 ```
 
-- `SELECT` (and `WITH ... SELECT`) statements outside a transaction go to the replicas in turn. `INSERT`, `UPDATE`, `DELETE`, DDL, statements inside `engine.transaction()` and locking reads (`FOR UPDATE`, `FOR SHARE`) go to the primary.
+- **What goes where:** `SELECT` (and `WITH ... SELECT`) statements outside a transaction go to the replicas in turn. `INSERT`, `UPDATE`, `DELETE`, DDL, statements inside `engine.transaction()` and locking reads (`FOR UPDATE`, `FOR SHARE`) go to the primary.
 - **Reading your own writes:** replicas lag behind the primary. After a task has written, its later reads go to the primary (`sticky=True`, the default), so a request that creates a row and reads it back sees it. Every request of an ASGI server runs in its own task, so this holds per request. Pass `sticky=False` to keep sending reads to the replicas.
 - **Forcing the primary:** `with engine.primary():` (or `async with`) sends every statement of the block to the primary. Migrations and `make:migration` always use the primary.
 - **Unreachable replicas:** when a replica cannot be reached, the read is retried on the next replica, or on the primary when none is left. The replica is left out for 30 seconds and a warning is logged on the `lunarphase` logger. Other errors (a bad query, a missing table) are raised as usual.
 - Replicas use the same pool options as the primary. With `echo=True`, their statements are logged as `[replica 1] SELECT ...`.
 - `engine.disconnect()` closes the replicas too.
 
----
-
-### Type Hints
+## Type hints
 
 LunarPhaseORM ships type hints (a `py.typed` marker), so editors and type checkers (mypy, pyright) understand queries:
 
@@ -131,160 +164,3 @@ engine: DatabaseEngine = create_engine("sqlite:///app.db")
 ```
 
 Field values read from an instance (`user.age`) are typed `Any`.
-
----
-
-## 3. Defining Your First Model
-
-Models derive from `lunarphase.Model`. Declare database table attributes using field descriptors (`PrimaryKeyField`, `StringField`, `IntegerField`, etc.):
-
-```python
-from lunarphase import Model, PrimaryKeyField, StringField, IntegerField, BooleanField
-
-class User(Model):
-    __tablename__ = "users"  # Database table name
-
-    id = PrimaryKeyField()
-    name = StringField(nullable=False)
-    email = StringField(nullable=False)
-    age = IntegerField(default=18)
-    is_active = BooleanField(default=True)
-```
-
----
-
-## 4. Complete CRUD Syntax Tutorial
-
-### Step 4.1: Creating Records (`INSERT`)
-
-You can create records using `Model.create()` or by instantiating the model class and calling `await user.save()`:
-
-```python
-async def create_users_tutorial():
-    # Method A: Classmethod creation (Saves directly to DB)
-    alice = await User.create(name="Alice", email="alice@example.com", age=25)
-    print(f"Created Alice with ID: {alice.id}")
-
-    # Method B: Instantiate first, then save
-    bob = User(name="Bob", email="bob@example.com", age=30)
-    await bob.save()
-    print(f"Created Bob with ID: {bob.id}")
-```
-
-### Step 4.2: Querying Records (`SELECT`)
-
-Fetch records using the fluent `QueryBuilder` API:
-
-```python
-async def query_users_tutorial():
-    # Fetch all records
-    all_users = await User.all()
-    print("Total users:", len(all_users))
-
-    # Single record lookup by condition
-    alice = await User.where(User.name == "Alice").first()
-    print("Found Alice:", alice.email)
-
-    # Filtered dataset lookup
-    adults = await User.where(User.age >= 21).order_by("age", "desc").all()
-    for user in adults:
-        print(f"User: {user.name}, Age: {user.age}")
-
-    # List filter using __in
-    selected = await User.where(id__in=[1, 2, 3]).all()
-```
-
-### Step 4.3: Updating Records (`UPDATE`)
-
-LunarPhaseORM includes **Rust-Powered Selective Field Tracking**. Only attributes you modify are included in the SQL `UPDATE` statement:
-
-```python
-async def update_user_tutorial():
-    # 1. Fetch user from DB
-    user = await User.where(User.name == "Alice").first()
-
-    # 2. Modify attribute
-    user.age = 26
-
-    # 3. Save modifications
-    # Executes: UPDATE users SET age = 26 WHERE id = 1;
-    await user.save()
-    print("Alice updated successfully!")
-```
-
-> **Performance Note**: Calling `user.save()` without modifying any attributes executes **zero** SQL queries!
-
-### Step 4.4: Deleting Records (`DELETE`)
-
-Delete records from the database using `.delete()`:
-
-```python
-async def delete_user_tutorial():
-    user = await User.where(User.name == "Bob").first()
-    if user:
-        await user.delete()
-        print("Bob deleted successfully!")
-```
-
----
-
-## 5. Full Runnable Quickstart Example
-
-Copy and run this complete script to see LunarPhaseORM in action:
-
-```python
-import asyncio
-from lunarphase import (
-    Model, PrimaryKeyField, StringField, IntegerField,
-    create_engine, get_engine
-)
-
-# 1. Define Model
-class Product(Model):
-    __tablename__ = "products"
-
-    id = PrimaryKeyField()
-    name = StringField(nullable=False)
-    price = IntegerField(default=0)
-
-async def main():
-    # 2. Setup In-Memory SQLite Engine
-    engine = create_engine("sqlite:///:memory:")
-    
-    # 3. Create table schema manually for testing
-    await engine.execute("""
-        CREATE TABLE products (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name VARCHAR(255) NOT NULL,
-            price INTEGER DEFAULT 0
-        );
-    """)
-
-    # 4. Create Products
-    p1 = await Product.create(name="Laptop", price=1200)
-    p2 = await Product.create(name="Smartphone", price=800)
-    p3 = await Product.create(name="Headphones", price=150)
-
-    print(f"Created products: {p1.name}, {p2.name}, {p3.name}")
-
-    # 5. Query Products with Filter & Order
-    items = await Product.where(Product.price >= 500).order_by("price", "desc").all()
-    print("\nProducts priced >= 500:")
-    for item in items:
-        print(f" - {item.name}: ${item.price}")
-
-    # 6. Update Product (Selective Field Update)
-    p1.price = 1100
-    await p1.save()
-    print(f"\nUpdated {p1.name} price to ${p1.price}")
-
-    # 7. Count Products
-    total_count = await Product.where(Product.price > 0).count()
-    print(f"\nTotal products count: {total_count}")
-
-    # 8. Clean up engine connection
-    await engine.disconnect()
-
-if __name__ == "__main__":
-    asyncio.run(main())
-```

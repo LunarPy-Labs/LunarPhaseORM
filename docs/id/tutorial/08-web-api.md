@@ -287,4 +287,4 @@ respons dikirim ◀── hanya setelah commit berhasil
 
 **Ringkasan:** kamu membangun aplikasi FastAPI dengan schema dari modelmu, membaca baris dengan `get_or_404()`, membuat dan memvalidasi baris baru, mengubah baris tanpa memanggil `save()` berkat Unit of Work per request, menghapus baris dengan `register_deleted()`, dan mencoba semuanya dari browser.
 
-**Berikutnya:** [9. Testing dan data contoh](09-testing.md), tempat API mendapat test otomatis. Untuk Litestar, Sanic, Starlette, dan opsi lainnya, lihat [Web Frameworks](../web-frameworks.md) (dalam bahasa Inggris).
+**Berikutnya:** [9. Testing dan data contoh](09-testing.md), tempat API mendapat test otomatis. Untuk Litestar, Sanic, Starlette, dan opsi lainnya, lihat [Web frameworks](../web-frameworks.md) (dalam bahasa Inggris).

@@ -38,7 +38,7 @@ LunarPhaseORM mengubah baris-baris ini menjadi dua perintah `SELECT`, lalu mengu
 - **Tidak ada query "N+1" yang tidak disengaja.** Mengulang daftar penulis lalu membaca postingan setiap penulis hanya menjalankan *satu* query tambahan, bukan satu per penulis. ([Bagaimana caranya?](relations-and-batching.md))
 - **Hasil yang sama di setiap database.** Di bagian di mana SQLite, PostgreSQL, dan MySQL berbeda pendapat (huruf besar-kecil, urutan nilai kosong), ada opsi yang memberi satu jawaban di mana pun. ([Detail](database-differences.md))
 - **Migrasi dibuatkan untukmu.** Ubah sebuah model, jalankan `lunarphase make:migration`, dan SQL untuk memperbarui tabel dibuat otomatis. Nama perintahnya (`migrate`, `rollback`, `fresh`, `db:seed`) sama seperti di Laravel.
-- **Siap untuk aplikasi web.** Integrasi FastAPI, Litestar, Sanic, dan Starlette memberi setiap request transaksinya sendiri. ([Web Frameworks](web-frameworks.md))
+- **Siap untuk aplikasi web.** Integrasi FastAPI, Litestar, Sanic, dan Starlette memberi setiap request transaksinya sendiri. ([Web frameworks](web-frameworks.md))
 - **Diuji dan diukur.** Test suite dijalankan di SQLite, PostgreSQL, dan MySQL, dan benchmark melawan SQLAlchemy serta Tortoise ORM dijalankan di setiap perubahan ([BENCHMARK.md](https://github.com/LunarPy-Labs/LunarPhaseORM/blob/main/BENCHMARK.md)).
 
 ---
@@ -59,25 +59,25 @@ LunarPhaseORM mengubah baris-baris ini menjadi dua perintah `SELECT`, lalu mengu
 
     ---
 
-    Setiap bab tutorial punya kotak *Terbiasa dengan Laravel?* yang memetakan Eloquent dan Artisan ke LunarPhaseORM.
+    Halaman yang memetakan Eloquent dan Artisan ke LunarPhaseORM, dan kotak *Terbiasa dengan Laravel?* di setiap bab tutorial.
 
-    [:octicons-arrow-right-24: Tutorial](tutorial/index.md) · [Syntax Cheat Sheet](syntax-cheatsheet.md)
+    [:octicons-arrow-right-24: Pindah dari Laravel](coming-from/laravel.md) · [Tutorial](tutorial/index.md)
 
 -   :material-language-python:{ .lg .middle } **Terbiasa dengan Django atau SQLAlchemy**
 
     ---
 
-    Setiap bab juga membandingkan dengan ORM Django dan SQLAlchemy, jadi kamu bisa melewati bagian yang sudah kamu kuasai.
+    Halaman yang memetakan ORM Django, SQLAlchemy, dan Alembic ke LunarPhaseORM, dan kotak perbandingan di setiap bab tutorial.
 
-    [:octicons-arrow-right-24: Tutorial](tutorial/index.md) · [Syntax Cheat Sheet](syntax-cheatsheet.md)
+    [:octicons-arrow-right-24: Pindah dari Django](coming-from/django.md) · [SQLAlchemy](coming-from/sqlalchemy.md)
 
 -   :material-book-open-variant:{ .lg .middle } **Mencari sesuatu**
 
     ---
 
-    Semua opsi, method, dan perintah, beserta perilakunya yang tepat di setiap database.
+    Semua opsi, method, dan perintah, beserta perilakunya yang tepat di setiap database, ditambah cheat sheet satu halaman.
 
-    [:octicons-arrow-right-24: Panduan dan referensi](getting-started.md)
+    [:octicons-arrow-right-24: Cheat sheet](syntax-cheatsheet.md) · [Panduan](getting-started.md) · [FAQ](faq.md)
 
 </div>
 
@@ -100,10 +100,13 @@ LunarPhaseORM membutuhkan Python 3.9 atau lebih baru. Dokumentasi ini untuk vers
 | Bagian | Dipakai untuk | Gaya |
 |---|---|---|
 | [Tutorial](tutorial/index.md) | belajar, mulai dari baris kode pertama | langkah demi langkah, satu proyek kecil |
-| [Panduan dan referensi](getting-started.md) | mencari sebuah fitur atau opsi | lengkap, disusun per topik |
+| [Panduan](getting-started.md) | memakai sebuah fitur, dengan semua opsinya | lengkap, disusun per topik |
+| [Pindah dari](coming-from/laravel.md) | menerjemahkan apa yang kamu tahu dari Laravel, Django, atau SQLAlchemy | tabel berdampingan |
+| [Referensi](syntax-cheatsheet.md) | mencari sesuatu dengan cepat, atau memperbaiki error | cheat sheet, FAQ, dan pemecahan masalah |
+| [Konsep](concepts/how-it-works.md) | memahami apa yang terjadi di dalamnya | penjelasan dan diagram |
 
-Bagian panduan dan referensi masih dalam bahasa Inggris dan sedang ditulis ulang.
+Panduan, halaman "Pindah dari", dan referensi sementara masih dalam bahasa Inggris.
 
-Setiap contoh kode di tutorial, beserta output yang ditampilkan di bawahnya, dijalankan oleh test suite proyek ini, jadi keduanya selalu sesuai dengan versi terbaru.
+Setiap contoh kode di tutorial dan cheat sheet, beserta output yang ditampilkan di bawahnya, dijalankan oleh test suite proyek ini, jadi keduanya selalu sesuai dengan versi terbaru.
 
 **Butuh bantuan?** Buka issue di [GitHub](https://github.com/LunarPy-Labs/LunarPhaseORM/issues).

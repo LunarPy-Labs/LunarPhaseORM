@@ -29,7 +29,7 @@ The words these docs use, in plain language, with the place where each one is in
 :   Create, read, update, delete: the four basic operations on data. ([Chapter 3](../tutorial/03-crud.md))
 
 **Dialect**
-:   The variant of SQL a database speaks. SQLite, PostgreSQL and MySQL differ in details, so LunarPhaseORM writes the SQL for each one. ([Database Differences](../database-differences.md))
+:   The variant of SQL a database speaks. SQLite, PostgreSQL and MySQL differ in details, so LunarPhaseORM writes the SQL for each one. ([Database differences](../database-differences.md))
 
 **Dirty**
 :   An object whose attributes changed since it was loaded or saved. `save()` writes only the changed columns. ([Chapter 3](../tutorial/03-crud.md#update))

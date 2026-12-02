@@ -1,122 +1,31 @@
-# Unit of Work & Transactions Tutorial
+# Transactions and the Unit of Work
 
-This document details session management, identity mapping (`IdentityMap`), atomic transaction boundaries (`UnitOfWork`), and snapshot isolation.
+A **transaction** makes several statements succeed or fail together. A **Unit of Work** goes further: it tracks the objects you load and change, and saves every change in one transaction at the end. This guide covers both, including savepoints, concurrent tasks and failures.
 
----
+!!! tip "New to LunarPhaseORM?"
 
-## 1. Identity Map (`IdentityMap`)
-
-The `IdentityMap` maintains in-memory object identity within a session scope. Inside `async with session.begin():`, multiple queries fetching the same record (`model`, `primary_key`) return the exact same Python object instance:
-
-```python
-from lunarphase import Model, PrimaryKeyField, StringField, UnitOfWork
-
-class User(Model):
-    id = PrimaryKeyField()
-    name = StringField()
-
-session = UnitOfWork()
-
-async with session.begin():
-    user1 = await User.where(id=1).first()
-    user2 = await User.where(User.name == user1.name).first()
-    assert user1 is user2  # one object per row inside the session
-
-    # Instances loaded inside the session are tracked: this change is saved
-    # automatically when the block commits, no register_dirty() needed.
-    user1.name = "Renamed"
-```
-
-Outside a `begin()` block, every query returns fresh instances.
+    [Chapter 7](tutorial/07-transactions.md) of the tutorial introduces transactions and the Unit of Work with a worked example.
 
 ---
 
-## 2. Unit of Work Transaction Engine
-
-`UnitOfWork` manages dirty state tracking and transaction boundaries across multiple operations.
-
-### Basic Transaction Syntax
-
-```python
-from lunarphase import UnitOfWork, create_engine, Model, PrimaryKeyField, StringField, IntegerField
-
-engine = create_engine("sqlite:///app.db")
-session = UnitOfWork(engine)
-
-async def transaction_tutorial():
-    # Atomic transaction scope
-    async with session.begin():
-        # 1. Register new user
-        alice = User(name="Alice", age=25)
-        session.register_new(alice)
-
-        # 2. Register another new user
-        bob = User(name="Bob", age=30)
-        session.register_new(bob)
-
-        # Exiting context block automatically calls await session.commit()!
-```
-
----
-
-## 3. Registration Methods Reference
-
-| Method Signature | Description | Example Syntax |
-|---|---|---|
-| `session.register_new(instance)` | Registers new instance for `INSERT` on commit | `session.register_new(user)` |
-| `session.register_dirty(instance)` | Registers modified instance for `UPDATE` on commit | `session.register_dirty(user)` |
-| `session.register_deleted(instance)` | Registers instance for `DELETE` on commit | `session.register_deleted(user)` |
-
----
-
-## 4. Automatic Rollback & Error Handling
-
-If an exception occurs within `async with session.begin():`, `UnitOfWork` automatically catches the error, executes `await session.rollback()`, and propagates the exception safely:
-
-```python
-async def error_rollback_tutorial():
-    session = UnitOfWork(engine)
-
-    try:
-        async with session.begin():
-            user = User(name="Charlie", age=40)
-            session.register_new(user)
-
-            # Simulate an unexpected error
-            raise ValueError("Something went wrong during checkout!")
-
-    except ValueError as e:
-        print("Transaction rolled back safely:", e)
-        # Database remains clean and unaffected!
-```
-
-On rollback, pending registrations are discarded and unsaved changes on tracked instances are reverted (`instance.discard_changes()`).
-
-### Atomic Commits
-
-`commit()` (called when the block exits normally) runs every `INSERT`, `UPDATE` and `DELETE` inside a single database transaction. If any statement fails:
-
-- the database transaction is rolled back, so no partial writes remain;
-- in-memory objects are restored to their pre-commit state (for example, a new object's generated `id` goes back to `None`);
-- the registrations are kept, so you can fix the problem and call `commit()` again.
-
-**Changed rows are written in batches.** Consecutive changed objects of one model whose changes touch the same columns share one batched `UPDATE` (`executemany` on SQLite and PostgreSQL, `CASE` statements on MySQL). The order of the writes is kept, and only changed columns are sent. Objects of a model with save or update hooks, or with its own `save()`, are saved one by one so that those run. Changing a field of 1000 loaded rows and committing takes about 4 ms on SQLite, against about 33 ms with `save()` per object.
-
-Instances stay tracked after a successful `commit()` (and after `rollback()`): a change made later in the same block is written by the next `commit()` or when the block ends. Objects inserted by a commit are tracked from then on; deleted ones are not.
-
-`commit()` with nothing to write does not touch the database.
-
-You can also open a transaction directly on the engine:
+## Transactions
 
 ```python
 async with engine.transaction():
     await alice.save()
-    await bob.save()  # both rows are written, or neither
+    await bob.save()   # both rows are written, or neither
 ```
 
-> **MySQL note:** MySQL commits DDL statements (`CREATE`, `ALTER`, `DROP`) implicitly, so they cannot be rolled back.
+- **Commit:** when the block finishes normally, the transaction is committed.
+- **Rollback:** when an exception leaves the block, the transaction is rolled back and the exception continues, so your code still sees it. Catching the exception **inside** the block means the block finishes normally, and everything is committed.
+- **One connection:** every statement in the block runs on the same connection, reserved for the block. Model methods (`save()`, `create()`, queries) find it on their own.
+- `engine` is the engine from `create_engine()`; `get_engine()` returns it anywhere.
 
-### Nested Transactions (Savepoints)
+!!! note "MySQL and DDL"
+
+    MySQL commits `CREATE`, `ALTER` and `DROP` statements implicitly, so they cannot be rolled back.
+
+### Nested transactions (savepoints)
 
 A `transaction()` inside another one is a **savepoint**. If the inner block raises, only its own changes are rolled back; when you catch the exception, the outer transaction goes on and can still commit:
 
@@ -132,14 +41,99 @@ async with engine.transaction():
 # COMMIT: the order and the payment are saved
 ```
 
-This also works on PostgreSQL, which otherwise refuses every statement in a transaction after one has failed. Savepoints nest to any depth, and the outer transaction still decides: if it rolls back, everything inside it is rolled back too.
+- This also works on PostgreSQL, which otherwise refuses every statement in a transaction after one has failed.
+- Savepoints nest to any depth, and the outer transaction still decides: if it rolls back, everything inside it is rolled back too.
+- `bulk_create()` and `UnitOfWork.commit()` use a savepoint when they run inside a transaction, so a failure leaves no partial rows behind.
+- Pass `savepoint=False` to join the outer transaction instead, which saves the `SAVEPOINT` and `RELEASE` statements; then the inner block's changes stay when its exception is caught.
 
-`bulk_create()` and `UnitOfWork.commit()` use a savepoint when they run inside a transaction, so a failure leaves no partial rows behind.
+### Concurrent tasks
 
-Pass `savepoint=False` to join the outer transaction instead, which saves the `SAVEPOINT` and `RELEASE` statements; then the inner block's changes stay when its exception is caught.
+Tasks started inside a transaction (for example with `asyncio.gather`) share it, and their nested blocks share its savepoints. If a nested block fails after another task wrote inside it, or while another task's nested block is still open, rolling back to the savepoint would undo that task's work too. LunarPhaseORM then rolls back the **whole** transaction and raises `RuntimeError` when the outer block ends, so no task's work is lost silently.
 
-**Concurrent tasks.** Tasks started inside a transaction (for example with `asyncio.gather`) share it, and their nested blocks share its savepoints. If a nested block fails after another task wrote inside it, or while another task's nested block is still open, rolling back to the savepoint would undo that task's work too. LunarPhaseORM then rolls back the **whole** transaction and raises `RuntimeError` when the outer block ends, so no task's work is lost silently. Only SQLite runs statements of several tasks on one connection; asyncpg and aiomysql allow one statement at a time per connection.
+Only SQLite runs statements of several tasks on one connection; asyncpg and aiomysql allow one statement at a time per connection.
 
-## 5. In Web Applications
+---
 
-Web framework integrations give every HTTP request its own `UnitOfWork`, committed before the response is sent and rolled back for error responses. See [Web Frameworks](web-frameworks.md) for FastAPI, Starlette, Litestar and Sanic.
+## The Unit of Work
+
+```python
+from lunarphase import UnitOfWork
+
+async with UnitOfWork().begin() as uow:
+    drafts = await Post.where(published=False).all()
+    for post in drafts:
+        post.published = True                  # no save(): tracked
+    uow.register_new(Post(title="Hello", author_id=1))
+# end of the block: one transaction with every change
+```
+
+Inside `async with UnitOfWork().begin():`
+
+1. **Tracking:** objects returned by queries are tracked, and the changed ones are saved when the block ends.
+2. **Identity map:** a row is always the same Python object ([below](#identity-map)).
+3. **One commit:** every `INSERT`, `UPDATE` and `DELETE` runs in a single transaction when the block ends.
+
+`UnitOfWork()` uses the default engine; `UnitOfWork(engine)` uses another one.
+
+### Registering objects
+
+Objects you did not load inside the block are not tracked. Register them:
+
+| Method | On commit |
+|---|---|
+| `uow.register_new(obj)` | `INSERT` |
+| `uow.register_dirty(obj)` | `UPDATE` of its changed columns (for objects loaded before the block) |
+| `uow.register_deleted(obj)` | `DELETE` |
+
+### Identity map
+
+Inside the block, multiple queries fetching the same row return the exact same Python object:
+
+```python
+async with UnitOfWork().begin():
+    user1 = await User.where(id=1).first()
+    user2 = await User.where(User.name == user1.name).first()
+    assert user1 is user2   # one object per row inside the Unit of Work
+```
+
+Outside a Unit of Work, every query returns new objects.
+
+### Commits
+
+`commit()` runs when the block exits normally. You can also call `await uow.commit()` yourself.
+
+- **Atomic:** every `INSERT`, `UPDATE` and `DELETE` runs inside a single database transaction, in the order the objects were registered. If any statement fails:
+    - the database transaction is rolled back, so no partial writes remain;
+    - objects in memory are restored to their state before the commit (a new object's generated `id` goes back to `None`);
+    - the registrations are kept, so you can fix the problem and call `commit()` again.
+- **Batched:** consecutive changed objects of one model whose changes touch the same columns share one batched `UPDATE` (`executemany` on SQLite and PostgreSQL, `CASE` statements on MySQL). The order of the writes is kept, and only changed columns are sent. Objects of a model with save or update hooks, or with its own `save()`, are saved one by one so that those run. Changing a field of 1000 loaded rows and committing takes about 4 ms on SQLite, against about 33 ms with `save()` per object.
+- **Free when empty:** a commit with nothing to write does not touch the database.
+- **Still tracking:** objects stay tracked after a successful `commit()` (and after `rollback()`), so a change made later in the same block is written by the next `commit()` or when the block ends. Objects inserted by a commit are tracked from then on; deleted ones are not.
+
+### Rollback
+
+If an exception leaves the block, the Unit of Work rolls back, then lets the exception continue:
+
+```python
+try:
+    async with UnitOfWork().begin():
+        user = await User.where(id=1).first()
+        user.name = "Changed"
+        raise ValueError("invalid input")
+except ValueError:
+    pass
+
+user.name   # the old name again: the change was reverted in memory too
+```
+
+Pending registrations are discarded, and unsaved changes on tracked objects are reverted (`obj.discard_changes()`).
+
+### Writes that do not wait
+
+`await obj.save()`, `await Model.create(...)`, `delete()` and `query.update()` / `.delete()` write **immediately**, also inside a Unit of Work, and a later error does not undo them. To make a new row part of the Unit of Work's single commit, use `uow.register_new(obj)` instead of `create()`; to make several immediate writes all-or-nothing, wrap them in `engine.transaction()`.
+
+---
+
+## In web applications
+
+Web framework integrations give every HTTP request its own Unit of Work, committed before the response is sent and rolled back for error responses. See [Web frameworks](web-frameworks.md) for FastAPI, Starlette, Litestar and Sanic.

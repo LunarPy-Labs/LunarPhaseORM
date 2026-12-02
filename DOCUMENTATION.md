@@ -327,7 +327,7 @@ lunarphase make:seeder DatabaseSeeder
 lunarphase db:seed                # also: --class UserSeeder; fresh --force --seed
 ```
 
-Laravel-style names work too: `migrate:rollback`, `migrate:reset`, `migrate:refresh`, `migrate:fresh`, `migrate:status`, `seed`. See [Seeders and Factories](docs/en/migrations-cli.md#6-seeders-and-factories).
+Laravel-style names work too: `migrate:rollback`, `migrate:reset`, `migrate:refresh`, `migrate:fresh`, `migrate:status`, `seed`. See [Seeders and Factories](docs/en/migrations-cli.md#seeders-and-factories).
 
 ### Reversible Migration File Structure
 

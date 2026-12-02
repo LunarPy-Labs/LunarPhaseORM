@@ -37,7 +37,7 @@ Buat `models.py` di folder `blog`:
 Berikut arti setiap bagiannya.
 
 `class Author(Model):`
-:   Mewarisi `Model` menjadikan sebuah class sebagai model. Nama tabelnya diambil dari nama class, dalam huruf kecil dan bentuk jamak bahasa Inggris: `Author` menjadi `authors`, `Post` menjadi `posts`. Untuk memakai nama lain, tambahkan `__tablename__ = "writers"` ke dalam class.
+:   Mewarisi `Model` menjadikan sebuah class sebagai model. Nama tabelnya adalah nama class dalam huruf kecil, ditambah huruf `s`: `Author` menjadi `authors`, `Post` menjadi `posts`. Untuk memakai nama lain, tambahkan `__tablename__ = "writers"` ke dalam class. Lakukan itu setiap kali nama otomatisnya terasa janggal: `Category` akan menjadi `categorys`, dan `BlogPost` menjadi `blogposts`.
 
 `id`, yang tidak kamu tulis
 :   Setiap model otomatis mendapat kolom `id`. Kolom ini adalah **primary key**: nomor yang diberikan database ke setiap baris baru (1, 2, 3, ...) dan tidak pernah dipakai ulang, sehingga setiap baris bisa ditemukan lewat nomor itu.
@@ -69,7 +69,7 @@ Jenis field yang dipakai di tutorial ini:
 | `JSONField` | `dict`, `list`, ... | `{"tags": ["python"]}` |
 | `ForeignKeyField` | `id` dari baris lain | `1` |
 
-Semua opsinya ada di [Models & Fields](../models-and-fields.md).
+Semua opsinya ada di [Models and fields](../models-and-fields.md).
 
 ## Apa itu migrasi?
 
@@ -206,7 +206,7 @@ blog/
 
     - Di Laravel kamu menulis setiap migrasi sendiri dengan `Schema` builder. Di sini migrasi dibuat dari model, jadi model menjadi satu-satunya tempat kolom dideklarasikan.
     - Nama perintahnya sama dengan Artisan: `migrate`, `rollback`, `reset`, `refresh`, `fresh`, dan `migrate:status`. `migrate:rollback`, `migrate:fresh`, dan nama `migrate:` lainnya juga bisa dipakai sebagai alias.
-    - Seperti Eloquent, nama tabel sebuah model adalah bentuk jamak dari nama class-nya, dalam huruf kecil.
+    - Nama tabelnya lebih sederhana daripada di Eloquent: nama class dalam huruf kecil ditambah `s` (`BlogPost` menjadi `blogposts`, `Category` menjadi `categorys`), bukan `blog_posts` dan `categories`. Isi `__tablename__` untuk mendapat nama seperti di Eloquent.
 
 ??? tip "Terbiasa dengan Django atau SQLAlchemy?"
 

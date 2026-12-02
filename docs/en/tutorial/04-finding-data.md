@@ -82,7 +82,7 @@ Separate conditions with commas, and a row must match **all** of them. Here: pos
 
 !!! info "`ilike()` or `like()`?"
 
-    `like()` follows each database's own rules: SQLite ignores letter case, PostgreSQL does not. `ilike()` ignores case on every database, so it gives the same answer everywhere. See [Database Differences](../database-differences.md) for more.
+    `like()` follows each database's own rules: SQLite ignores letter case, PostgreSQL does not. `ilike()` ignores case on every database, so it gives the same answer everywhere. See [Database differences](../database-differences.md) for more.
 
 ## More operators
 
@@ -235,4 +235,4 @@ To run it again, start with `lunarphase fresh --force`, because the sample data 
 
 **Summary:** you filtered with `where()`, combined conditions with commas (AND) and `or_()` (OR), used comparison and pattern operators, sorted with `order_by()`, limited with `limit()`, counted with `count()` and `exists()`, paginated with `paginate()`, and reused a query.
 
-**Next:** [5. Relations between tables](05-relations.md), where posts and authors get connected as objects. For every query option, see the [Query Builder](../query-builder.md) reference.
+**Next:** [5. Relations between tables](05-relations.md), where posts and authors get connected as objects. For every query option, see the [Querying](../query-builder.md) guide.

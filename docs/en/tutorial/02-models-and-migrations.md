@@ -37,7 +37,7 @@ Create `models.py` in the `blog` folder:
 Here is what each part means.
 
 `class Author(Model):`
-:   Inheriting from `Model` turns a class into a model. The table name comes from the class name, in lower case and plural: `Author` becomes `authors`, `Post` becomes `posts`. To choose another name, add `__tablename__ = "writers"` to the class.
+:   Inheriting from `Model` turns a class into a model. The table name is the class name in lower case with an `s` added: `Author` becomes `authors`, `Post` becomes `posts`. To choose another name, add `__tablename__ = "writers"` to the class. Do that whenever the automatic name reads badly: `Category` would become `categorys`, and `BlogPost` would become `blogposts`.
 
 `id`, which you did not write
 :   Every model gets an `id` column automatically. It is the **primary key**: a number the database gives each new row (1, 2, 3, ...) and never reuses, so every row can be found by it.
@@ -69,7 +69,7 @@ The field types used in this tutorial:
 | `JSONField` | `dict`, `list`, ... | `{"tags": ["python"]}` |
 | `ForeignKeyField` | the other row's `id` | `1` |
 
-All the options are in [Models & Fields](../models-and-fields.md).
+All the options are in [Models and fields](../models-and-fields.md).
 
 ## What is a migration?
 
@@ -206,7 +206,7 @@ blog/
 
     - In Laravel you write each migration by hand with the `Schema` builder. Here the migration is generated from the models, so the model is the single place where columns are declared.
     - The commands have the same names as Artisan's: `migrate`, `rollback`, `reset`, `refresh`, `fresh` and `migrate:status`. `migrate:rollback`, `migrate:fresh` and the other `migrate:` names work as aliases.
-    - Like Eloquent, a model's table name is its plural, lower-case class name.
+    - Table names are simpler than Eloquent's: the class name in lower case plus `s` (`BlogPost` becomes `blogposts`, `Category` becomes `categorys`), not `blog_posts` and `categories`. Set `__tablename__` to get Eloquent's names.
 
 ??? tip "Coming from Django or SQLAlchemy?"
 

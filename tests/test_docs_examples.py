@@ -138,6 +138,16 @@ def test_tutorial(tmp_path):
     expect("factories-demo.txt", project.python("factories_demo.py"))
 
 
+def test_cheat_sheet():
+    """docs_src/reference/cheatsheet.py: every snippet of the cheat sheet, with checks."""
+    done = subprocess.run(
+        [sys.executable, str(TUTORIAL.parent / "reference" / "cheatsheet.py")],
+        capture_output=True, text=True, timeout=120,
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout == "True {'title': 'Hello, world'}\n"
+
+
 def test_tutorial_web_api(tmp_path):
     """Chapter 8. Runs where the web extras are installed (the CI integrations job)."""
     pytest.importorskip("fastapi")

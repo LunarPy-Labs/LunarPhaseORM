@@ -219,6 +219,10 @@ Measured with `benchmarks/orm_benchmark.py`; see [BENCHMARK.md](BENCHMARK.md) fo
 - The tutorial's programs and their printed output come from `docs_src/tutorial/`, which `tests/test_docs_examples.py` runs step by step, so the docs cannot drift from the library. The web API chapter runs in the integrations job, with both the minimum and the newest framework versions.
 - A new home page for newcomers. The previous overview's module table moved to Core Architecture.
 - A "How it works" page with diagrams (from a query to SQL and back, the life of an object, loading strategies, the Unit of Work, engines, migrations), and a glossary.
+- The guides were rewritten and reorganised by task: Connecting to a database, Models and fields, Querying, Relations, Transactions and the Unit of Work, Migrations, seeders and the CLI, Web frameworks, Database differences. They fix outdated statements (column type changes are detected; a renamed field becomes a dropped and an added column; tables of removed models are kept; table names are the class name plus `s`) and document hand-written migrations, raw SQL through the engine, and PgBouncer.
+- "Coming from" pages map Laravel (Eloquent, Artisan), Django and SQLAlchemy (with Alembic) to LunarPhaseORM, marking what is not available yet.
+- A FAQ with troubleshooting for the most common error messages.
+- The cheat sheet was rewritten; its snippets come from `docs_src/reference/cheatsheet.py`, which the test suite runs.
 - The pages moved from `docs/` to `docs/en/`; their URLs did not change.
 
 ## [0.2.0] - 2026-11-30

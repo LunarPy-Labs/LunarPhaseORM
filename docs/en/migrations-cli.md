@@ -1,30 +1,14 @@
-# Migrations & CLI Reference Tutorial
+# Migrations, seeders and the CLI
 
-This document covers automated database schema diffing (`SchemaDiffEngine`), migration file generation, seeders and factories, and CLI terminal commands.
+**Migrations** keep your database's tables in step with your models, **seeders** fill the database with data, and the **`lunarphase` command** runs both. This guide covers the command, generating and running migrations, what changes are detected on each database, writing migrations by hand, and seeders and factories.
+
+!!! tip "New to LunarPhaseORM?"
+
+    The tutorial introduces migrations in [chapter 2](tutorial/02-models-and-migrations.md), changes them in [chapter 6](tutorial/06-changing-models.md), and adds seeders and factories in [chapter 9](tutorial/09-testing.md).
 
 ---
 
-## 1. Command Line Tool (`lunarphase`)
-
-The `lunarphase` CLI manages database schema migrations, status inspections, and rollbacks.
-
-### CLI Commands Summary
-
-| Command Syntax | Description | Example Usage |
-|---|---|---|
-| `lunarphase status` | Displays current migration status and pending files | `lunarphase status` |
-| `lunarphase make:migration <name>` | Generates a new DDL schema migration file | `lunarphase make:migration "create_users_table"` |
-| `lunarphase migrate` | Applies all pending migrations as one batch (`--step`: one batch each) | `lunarphase migrate` |
-| `lunarphase rollback` | Rolls back the last batch (`--step N`: the last N migrations, `--batch N`: batch N) | `lunarphase rollback --step 2` |
-| `lunarphase reset` | Rolls back every migration | `lunarphase reset` |
-| `lunarphase refresh` | `reset` (or `rollback --step N`), then `migrate` | `lunarphase refresh --step 1` |
-| `lunarphase fresh` | Drops **every table** in the database, then `migrate` | `lunarphase fresh --force` |
-| `lunarphase make:seeder <Name>` | Creates a seeder file in `seeders/` | `lunarphase make:seeder UserSeeder` |
-| `lunarphase db:seed` | Runs `DatabaseSeeder` (`--class Name`: another seeder) in one transaction | `lunarphase db:seed --class UserSeeder` |
-
-`migrate`, `refresh` and `fresh` take `--seed` to run `DatabaseSeeder` afterwards, or `--seeder Name` for another one.
-
-The Laravel names are accepted as aliases: `migrate:rollback`, `migrate:reset`, `migrate:refresh`, `migrate:fresh`, `migrate:status`, and `seed` for `db:seed`.
+## The `lunarphase` command
 
 ### Configuration
 
@@ -36,58 +20,59 @@ Every command needs to know which database to use; `make:migration` also needs t
 | `--models`, `-m` (repeatable) | `LUNARPHASE_MODELS` (comma-separated) | Importable module(s) that define your models, e.g. `myapp.models` |
 | `--migrations-dir` | `LUNARPHASE_MIGRATIONS_DIR` | Where migration files live (default: `migrations`) |
 | `--seeders-dir` | `LUNARPHASE_SEEDERS_DIR` | Where seeders live (default: `seeders`) |
+| `--echo` | | Print every SQL statement |
 
 ```bash
-lunarphase make:migration "create_users_table" --models myapp.models --database-url sqlite:///app.db
+lunarphase make:migration create_users_table --models myapp.models --database-url sqlite:///app.db
 lunarphase migrate --database-url sqlite:///app.db
 ```
 
-Modules are imported from the current directory. Base classes that should not get a table are marked abstract:
+- Modules are imported from the current directory, so run the command in your project's folder.
+- The command exits with status `0` on success, `1` when a command fails and `2` for configuration errors, so scripts can stop on failure.
 
-```python
-class TimestampedModel(Model):
-    __abstract__ = True
-    created_at = DateTimeField()
-```
+### Commands
 
-The CLI exits with status `0` on success, `1` when a command fails and `2` for configuration errors.
+| Command | What it does |
+|---|---|
+| `lunarphase status` | Lists applied migrations (with their batch and time) and pending ones |
+| `lunarphase make:migration <name>` | Compares the models with the database and writes a migration file |
+| `lunarphase migrate` | Applies all pending migrations as one batch (`--step`: one batch each) |
+| `lunarphase rollback` | Reverts the last batch (`--step N`: the last N migrations, `--batch N`: batch N) |
+| `lunarphase reset` | Reverts every migration |
+| `lunarphase refresh` | `reset` (or `rollback --step N`), then `migrate` |
+| `lunarphase fresh` | Drops **every table** in the database, then `migrate` |
+| `lunarphase make:seeder <Name>` | Creates a seeder file in `seeders/` |
+| `lunarphase db:seed` | Runs `DatabaseSeeder` (`--class Name`: another seeder) in one transaction |
+
+- `migrate`, `refresh` and `fresh` take `--seed` to run `DatabaseSeeder` afterwards, or `--seeder Name` for another one.
+- The Laravel names are accepted as aliases: `migrate:rollback`, `migrate:reset`, `migrate:refresh`, `migrate:fresh`, `migrate:status`, and `seed` for `db:seed`.
 
 ---
 
-## 2. Step-by-Step CLI Migration Walkthrough
-
-### Step 2.1: Checking Migration Status
-
-Check current database migration state:
+## Generating a migration
 
 ```bash
-$ lunarphase status
-
---- LunarPhaseORM Migration Status ---
-No migrations found.
---------------------------------------
+lunarphase make:migration add_comments
 ```
 
-### Step 2.2: Generating Migration Files
+`make:migration` reads your models and the database's current tables, columns, foreign keys and indexes, and writes the SQL that turns one into the other:
 
-Generate a new migration script based on your defined models:
+| Model change | Generated SQL |
+|---|---|
+| A new model | `CREATE TABLE`, its indexes and foreign keys |
+| A new field | `ADD COLUMN` (a `NOT NULL` field without a default is added as nullable first, [see below](#adding-a-not-null-column-to-a-table-with-rows)) |
+| A removed field | `DROP COLUMN`, which deletes its data (SQLite needs 3.35 or newer) |
+| A changed type, `nullable` or `default` | `ALTER COLUMN` / `MODIFY COLUMN`, or a table rebuild on SQLite ([Changed columns](#changed-columns)) |
+| A new, changed or removed foreign key | [Foreign keys in migrations](#foreign-keys-in-migrations) |
+| A new, changed or removed index | [Indexes in migrations](#indexes-in-migrations) |
+| Nothing | `No schema changes detected.`, and no file |
 
-```bash
-$ lunarphase make:migration "create_users_table" --models myapp.models
-Created migration file: migrations/1723872000_create_users_table.py
-```
+!!! warning "Always read a generated migration before running it"
 
-The diff compares each model with the live table:
+    - **Renaming a field** looks like removing one field and adding another: the migration adds the new column and drops the old one, **with its data**. Edit the file to rename instead (`ALTER TABLE books RENAME COLUMN title TO name`), or write the migration by hand.
+    - **Removing a model** leaves its table alone: tables of models you no longer pass are never dropped. Drop them in a hand-written migration if you want them gone.
 
-- a missing table becomes `CREATE TABLE` (columns in declaration order, with `NOT NULL` and literal `DEFAULT`s);
-- a model field missing from the table becomes `ADD COLUMN` (a `NOT NULL` column without a default is added as nullable, because existing rows would violate it);
-- a table column no longer declared on the model becomes `DROP COLUMN`. **Review generated files before running them**: dropping a column deletes its data. On SQLite, `DROP COLUMN` (also used by the downgrade of `ADD COLUMN`) requires SQLite 3.35 or newer.
-
-Column type changes are not detected yet.
-
-### Step 2.3: Generated Migration File Structure
-
-The CLI creates a Python migration script exporting `upgrade(engine)` and `downgrade(engine)` functions:
+### The migration file
 
 ```python
 """
@@ -95,52 +80,60 @@ Migration generated automatically by LunarPhaseORM
 Timestamp: 1723872000
 """
 
+# SQLite tables this migration rebuilds; `lunarphase migrate` runs it with
+# foreign keys off and checks these tables before committing.
+SQLITE_REBUILT_TABLES = []
+
 async def upgrade(engine):
-    sql_statements = [
-        "CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY AUTOINCREMENT, name VARCHAR(255) NOT NULL, age INTEGER DEFAULT 18);"
-    ]
+    sql_statements = ['CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY AUTOINCREMENT, name VARCHAR(255) NOT NULL);']
     for sql in sql_statements:
         await engine.execute(sql)
 
 async def downgrade(engine):
-    sql_statements = [
-        "DROP TABLE IF EXISTS users;"
-    ]
+    sql_statements = ['DROP TABLE IF EXISTS users;']
     for sql in sql_statements:
         await engine.execute(sql)
 ```
 
-### Step 2.4: Applying Migrations (`lunarphase migrate`)
+- `upgrade(engine)` applies the change and `downgrade(engine)` undoes it.
+- The file name starts with the time it was created, so migrations run in the order they were made.
+- `SQLITE_REBUILT_TABLES` lists the tables a migration rebuilds on SQLite ([SQLite table rebuilds](#sqlite-table-rebuilds)).
 
-Execute pending migrations. Each migration and its bookkeeping row run in one transaction, so a failing migration leaves no partial changes (except on MySQL, where DDL commits implicitly):
+### SQL for one kind of database
 
-```bash
-$ lunarphase migrate
-Applying migration: 1723872000_create_users_table.py
-Successfully applied: 1723872000_create_users_table.py (batch 1)
+The SQL is written for the database `make:migration` read: `INTEGER PRIMARY KEY AUTOINCREMENT` on SQLite, `SERIAL PRIMARY KEY` on PostgreSQL, `INT AUTO_INCREMENT PRIMARY KEY` on MySQL, and so on. Migrations generated on SQLite therefore fail on PostgreSQL or MySQL. Generate them on the kind of database you deploy to ([Going to production](tutorial/10-production.md#migrations-belong-to-one-kind-of-database)).
+
+### Writing a migration by hand
+
+For renames, data changes and anything else the generator does not write, create a file in `migrations/` yourself:
+
+```python title="migrations/1796300000_fill_view_counts.py"
+async def upgrade(engine):
+    await engine.execute("UPDATE posts SET views = 0 WHERE views IS NULL")
+
+
+async def downgrade(engine):
+    pass   # nothing to undo
 ```
 
-### Step 2.5: Verifying Updated Status
+- Every `.py` file in the folder (except `__init__.py`) is a migration, and they run in file-name order. Start the name with the current Unix time (`date +%s` on macOS and Linux) so it runs after the existing ones.
+- `engine` is the database engine: use `execute()`, `execute_many()` and `fetch_all()` ([Run SQL yourself](getting-started.md#run-sql-yourself)). Models work too.
+- Write `downgrade()` so `rollback` can undo the migration, or leave it empty when there is nothing to undo.
+
+---
+
+## Running migrations
 
 ```bash
-$ lunarphase status
-
---- LunarPhaseORM Migration Status ---
- [X] 1723872000_create_users_table.py (batch 1, applied: 2026-08-17 10:15:00)
---------------------------------------
+lunarphase migrate
+lunarphase status
 ```
 
-### Step 2.6: Rolling Back Migrations (`lunarphase rollback`)
+- `migrate` applies the files that have not run yet, oldest first, and records each in the `_lunarphase_migrations` table, so running it again does nothing until there is a new file.
+- Each migration runs in its own transaction, together with its record, so a failing migration leaves no partial changes and stops the command (except on MySQL, where `CREATE`, `ALTER` and `DROP` commit implicitly).
+- Migrations always run on the primary database, never on a read replica.
 
-Revert the last batch, newest migration first:
-
-```bash
-$ lunarphase rollback
-Rolling back migration: 1723872000_create_users_table.py
-Successfully rolled back: 1723872000_create_users_table.py
-```
-
-### Batches, `reset`, `refresh` and `fresh` (like Laravel)
+### Batches, `rollback`, `reset`, `refresh` and `fresh`
 
 Every `lunarphase migrate` run records the migrations it applies as one **batch**, numbered from 1. `status` shows each migration's batch.
 
@@ -158,12 +151,23 @@ Every `lunarphase migrate` run records the migrations it applies as one **batch*
 - Each migration is reverted in its own transaction, together with its bookkeeping row (MySQL commits DDL implicitly, so there it is best effort). Before anything is reverted, all the files involved are checked: if one is missing, nothing is rolled back.
 - `fresh` drops **every table of the database** (the current schema on PostgreSQL), not only the ones created by migrations. Foreign keys are disabled while dropping: `PRAGMA foreign_keys` on SQLite, `FOREIGN_KEY_CHECKS` on MySQL, `CASCADE` on PostgreSQL. Views are not dropped, except that PostgreSQL's `CASCADE` removes views on the dropped tables.
 - `fresh` asks you to type `yes`. Without a terminal (CI, scripts), it refuses unless you pass `--force`.
+- `rollback`, `reset`, `refresh` and `fresh` delete data. Use them in development; on production, fix mistakes with a new migration.
 - A bookkeeping table created by an older version gets the `batch` column automatically. Every migration recorded before then counts as its own batch, so `rollback` keeps reverting those one at a time.
-- From Python: `MigrationRunner(dir).migrate(step=...)`, `.rollback(step=..., batch=...)`, `.reset()`, `.refresh(step=...)`, `.fresh()` and `.drop_all_tables()`. Each returns the names it applied, reverted or dropped.
+
+### From Python
+
+```python
+from lunarphase import MigrationRunner
+
+runner = MigrationRunner("migrations")
+await runner.migrate()
+```
+
+`MigrationRunner(dir)` has `migrate(step=...)`, `rollback(step=..., batch=...)`, `reset()`, `refresh(step=...)`, `fresh()` and `drop_all_tables()`. Each returns the names it applied, reverted or dropped. Tests use `fresh()` to start every test from empty tables ([chapter 9](tutorial/09-testing.md#testsconftestpy-a-database-for-the-tests)).
 
 ---
 
-## 3. Foreign Keys in Migrations
+## Foreign keys in migrations
 
 `make:migration` creates a `FOREIGN KEY ... ON DELETE ...` constraint for every [`ForeignKeyField`](models-and-fields.md#foreign-keys-foreignkeyfield):
 
@@ -182,7 +186,7 @@ Every `lunarphase migrate` run records the migrations it applies as one **batch*
 
 ---
 
-## 4. Indexes in Migrations
+## Indexes in migrations
 
 `make:migration` creates the [indexes](models-and-fields.md#indexes-and-unique-columns) a model declares (`unique=True`, `index=True`, `__indexes__`) and keeps them in sync:
 
@@ -199,7 +203,7 @@ Every `lunarphase migrate` run records the migrations it applies as one **batch*
 
 ---
 
-## 5. Changed Columns
+## Changed columns
 
 `make:migration` compares every column with the model: its type, whether it is nullable, and its default. Changed columns are altered:
 
@@ -249,9 +253,9 @@ SQLite can only add or drop columns, so other changes (a changed type, nullabili
 
 ---
 
-## 6. Seeders and Factories
+## Seeders and factories
 
-**Factories** build model instances with demo or test data; **seeders** fill a database with them, like Laravel's.
+**Factories** build model objects with demo or test data; **seeders** fill a database with them, like Laravel's.
 
 ### Factories
 

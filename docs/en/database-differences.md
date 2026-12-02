@@ -1,4 +1,4 @@
-# Database Differences
+# Database differences
 
 LunarPhaseORM compiles the same query for SQLite, PostgreSQL and MySQL. This page lists what the ORM makes identical on all three, which options give one result everywhere when you ask for them, and what still follows each database's own rules.
 
@@ -73,3 +73,5 @@ SQLite's `lower()` / `upper()` and case-insensitive `LIKE` only fold ASCII lette
 - **`INTERSECT` / `EXCEPT`** need MySQL 8.0.31 or newer.
 - **Column types** used by migrations: `FloatField` is `REAL` (8 bytes on SQLite and MySQL) and `DOUBLE PRECISION` on PostgreSQL; `DateTimeField` is ISO-8601 text on SQLite, `TIMESTAMP` on PostgreSQL and `DATETIME` on MySQL; `JSONField` is `JSONB` on PostgreSQL.
 - **`Raw()` SQL** is sent as written, so it follows the database's syntax and rules.
+- **Migrations** contain SQL for the database they were generated against (`AUTOINCREMENT` on SQLite, `SERIAL` on PostgreSQL, `AUTO_INCREMENT` on MySQL), so generate them on the kind of database you deploy to ([Going to production](tutorial/10-production.md#migrations-belong-to-one-kind-of-database)).
+- **Time zones:** `DateTimeField` stores values as they are. Datetimes with a time zone are not converted to UTC, so on SQLite they compare and sort as text, and mixing them with naive values gives wrong results. Store naive UTC datetimes.
