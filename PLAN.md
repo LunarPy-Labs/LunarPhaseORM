@@ -13,6 +13,8 @@ Effort: **S** about a day, **M** a few days, **L** a week or more.
 - [ ] Bump the version to 0.3.0 (`pyproject.toml`, `Cargo.toml`, `lunarphase/__init__.py`, CHANGELOG heading).
 - [ ] Delete the `PYPI_API_TOKEN` secret; publishing uses the trusted publisher now. Watch its first run.
 - [ ] Do not run the "Publish to PyPI" workflow by hand while `main` is still 0.2.0.
+- [ ] Decide whether 0.3.0 still supports Python 3.9 (end of life since October 2025; see 11.5).
+- [ ] Before announcing 0.3.0: `SECURITY.md` and the dependency audits from 11.5, about half a day.
 
 ---
 
@@ -711,16 +713,118 @@ Researched on 2026-12-02. It replaces the plan in 7.8. Each subsection gives its
 
 ---
 
+## 11. Gaps found later
+
+Found on 2026-12-02 by checking the code and the repository after the sections above were written. None of these are mentioned elsewhere in this plan.
+
+### 11.1 Time zones in `DateTimeField` — S to M (a correctness bug)
+
+- **Found by a test on SQLite:**
+
+  ```text
+  stored:  A 09:00+07:00 (= 02:00 UTC),  B 03:00+00:00,  C 04:00 without a zone
+  order_by("at")              → B, C, A     A should come first
+  where(Ev.at > 05:00 UTC)    → [A]         A should not match
+  sorted() of loaded values   → TypeError: can't compare offset-naive and offset-aware datetimes
+  ```
+
+- **Causes:**
+  - SQLite stores the `isoformat()` text including the offset, so values compare as strings.
+  - PostgreSQL gets `TIMESTAMP` (without time zone), and MySQL's `DATETIME` has no zone either. What their drivers do with aware values is not tested yet.
+  - One column can hold both naive and aware values.
+- **Why it matters:** Indonesia alone has three zones (WIB, WITA, WIT), and servers often run in UTC.
+- **How (together with 7.1):**
+  - `DateTimeField(timezone=True)` converts aware values to UTC on write and returns aware UTC values. Storage per database:
+    - PostgreSQL: `TIMESTAMPTZ`;
+    - MySQL: `DATETIME` in UTC;
+    - SQLite: normalised UTC text.
+  - Without `timezone=True`, aware values must not be stored as they are. Either reject them with a clear error, or convert them to UTC and drop the zone; decide which. Either way, a column never mixes the two kinds.
+  - The chosen behaviour is a breaking change, so it belongs before 1.0.
+  - `_utc_now()` (timestamps, soft deletes) follows the field's setting.
+  - Add aware datetimes to the dialect consistency tests and the fuzz tests, on all three databases.
+
+### 11.2 Transaction controls — S to M
+
+- **Isolation level:** `engine.transaction(isolation="serializable")` (also `"repeatable_read"` and `"read_committed"`). None can be set today.
+  - SQLite transactions are always serializable; accept that and document it.
+  - A savepoint cannot change the level; raise.
+- **Retries:**
+  - **When:** a serialization failure (PostgreSQL `40001`) or a deadlock (MySQL `1213`, PostgreSQL `40P01`) needs the whole transaction to run again, with a short random backoff.
+  - **API:** an `async with` block cannot run twice, so retries need a function: `await engine.run_transaction(fn, retries=3)` or a `@transactional(retries=3)` decorator.
+  - **Rules:** only the outermost transaction retries. `after_commit` callbacks (1.1) run once, after the attempt that commits.
+- **Timeouts:** `query.timeout(2.0)` and `create_engine(..., statement_timeout=...)`, so one slow query cannot hold a pooled connection indefinitely.
+  - PostgreSQL: asyncpg's per-call `timeout`, or `SET LOCAL statement_timeout`.
+  - MySQL: the `MAX_EXECUTION_TIME` hint, for `SELECT` only.
+  - SQLite: interrupt from a progress handler.
+  - A timeout on the client side alone does not stop the server, so the connection must then be discarded.
+- **Health check:** `await engine.ping()` runs `SELECT 1` on the primary, and optionally on each replica, for readiness probes. The web integrations could expose it.
+
+### 11.3 Databases, drivers and poolers — S to M
+
+- **MariaDB:** many Indonesian hosts (cPanel, shared hosting) run MariaDB rather than MySQL, and it has never been tested.
+  - **Known differences:**
+    - `JSON` is an alias of `LONGTEXT`; check JSON paths and the `NULLIF` handling;
+    - `INSERT ... RETURNING` exists since 10.5;
+    - version strings differ for introspection.
+  - **CI:** add a MariaDB 11 LTS service to the live database job, and run the whole suite including the fuzz tests.
+- **PgBouncer and cloud poolers (Supabase, Neon):**
+  - **The problem:** asyncpg's prepared statement cache conflicts with transaction pooling.
+  - **Fixes that exist today:** `connect_args={"statement_cache_size": 0}` works, and PgBouncer 1.21+ can track prepared statements (`max_prepared_statements`).
+  - **To do:** document both, and test against PgBouncer in CI.
+- **More drivers:**
+  - psycopg 3: async, and its pipeline mode is the basis for 8.4;
+  - asyncmy: aiomysql changes slowly.
+
+  The URL selects the driver (`postgresql+psycopg://`), and the whole suite runs for each driver.
+
+### 11.4 Relations Laravel developers expect — M
+
+- **Polymorphic relations:**
+  - **Declaring:** `MorphTo("commentable")` stores `commentable_type` and `commentable_id`, and each parent declares `MorphMany(Comment, name="commentable")`.
+  - **Eager loading:** groups the rows by type, with one query per type.
+  - **Type map:** `__morph_name__ = "post"` keeps Python class names out of the data, so renaming a class does not break stored rows.
+  - **Limit:** no foreign key constraint is possible; document it.
+- **Through relations:** `HasManyThrough(Post, through=User)` (country → users → posts) and `HasOneThrough`, as one JOIN, with eager loading and sibling loading like `BelongsToMany`.
+- **`to_dict()`:** honours `__hidden__` / `__visible__`, nests loaded relations and writes datetimes as ISO text, like Laravel's `toArray()` and `$hidden`. Sensitive fields (10.2) are hidden by default.
+
+### 11.5 Project health — S each
+
+None of these exist in the repository today.
+
+- **`SECURITY.md`** and GitHub's private vulnerability reporting: where to report, which versions get fixes, and the expected response time.
+- **Dependency audits:** Dependabot for pip, Cargo and GitHub Actions, plus `cargo audit` and `pip-audit` jobs in CI. The pyo3 advisory (RUSTSEC-2025-0020) was found by hand.
+- **Automatic coverage:**
+  - **Today:** the README badge (88%) is written by hand. Measured on 2026-12-02 (SQLite only, Rust and fallback runs combined):
+    - 88% at `v0.2.0` (1,506 statements, 66 tests);
+    - 88% on `feat/phase9-v1.0` (4,639 statements, 277 tests).
+  - **Guard:** `--cov-fail-under=88`, so coverage cannot drop unnoticed. Generate the badge in CI.
+  - **Live databases:** collect coverage in the live MySQL / PostgreSQL job too, and combine it with the SQLite runs. The lowest files are mostly dialect code that only that job runs: `db/engine.py` 72%, `migrations/columns.py` 64%, `migrations/schema.py` 76%.
+- **`CONTRIBUTING.md`**, issue and pull request templates, and a code of conduct: needed before other maintainers can join.
+- **Support policy:**
+  - which Python, PostgreSQL, MySQL, MariaDB and SQLite versions are supported, and for how long;
+  - how deprecations work: warn for one minor release, remove in the next; 1.0 adds semver guarantees;
+  - Python 3.9 reached end of life in October 2025; decide whether to drop it in 0.3.0.
+- **Documentation:**
+  - an API reference generated from docstrings (mkdocstrings);
+  - docs per version (`mike`), since 0.x releases contain breaking changes;
+  - guides for developers coming from Eloquent, Django and SQLAlchemy;
+  - one complete example application (FastAPI, auth, relations, migrations, seeders, tests), beyond `examples/fastapi_app.py`.
+
+---
+
 ## Suggested order
 
-1. **7.1** missing field types: the most visible gap; applications that store money cannot use floats.
-2. **1.1** `after_commit`, **2.1** batched INSERT/DELETE, **1.3** optimistic locking: small, and they make writes more reliable.
-3. **7.2** timestamps, **7.3** row locking, **10.2** `sensitive=True`: small and used every day; the last one stops personal data reaching the SQL log.
-4. **1.2** upsert, **2.3** streaming and `cursor_paginate()`: the features most often missing in production.
-5. **9** query cache, stages 1 and 2: builds on 1.1's after-commit foundation; large gains for read-mostly data on networked databases.
-6. **8.1** portability checker, **8.7** "queries avoided" report: unique to LunarPhaseORM, and built on what already exists (the fuzz tests' semantic model, sibling loading).
-7. **10** encryption, stages 2 and 3: blind indexes and crypto-shredding are not built into any Python ORM found, and erasure requests (GDPR, UU PDP) need them. Needs 7.1 (`BinaryField`, UUIDs) and 2.3 (`chunk()`).
-8. **7.4** relation aggregates, **7.5** inverse relations: relation queries on a par with Laravel.
-9. **3.1** typed fields, **3.2** pytest plugin: the biggest developer-experience gains.
-10. **6** the decision about Rust, before 1.0.
-11. The rest as time allows. The strongest long-term differentiators are **7.6** (one-query relations), **7.14** (change feed), **8.3** (read-your-writes across requests), **8.4** (automatic pipelining) and **10.7** (tamper-evident history).
+1. **11.5** security policy, dependency audits, automatic coverage: about half a day, and they make the project trustworthy before 0.3.0 is announced.
+2. **11.1** time zones with **7.1** missing field types: 11.1 is a bug that returns wrong rows today; 7.1 is the most visible gap, since applications that store money cannot use floats.
+3. **1.1** `after_commit`, **2.1** batched INSERT/DELETE, **1.3** optimistic locking: small, and they make writes more reliable.
+4. **7.2** timestamps, **7.3** row locking, **10.2** `sensitive=True`: small and used every day; the last one stops personal data reaching the SQL log.
+5. **11.3** MariaDB in CI and the PgBouncer documentation: the setups Indonesian users are most likely to run.
+6. **1.2** upsert, **2.3** streaming and `cursor_paginate()`: the features most often missing in production.
+7. **11.2** isolation levels, retries, timeouts and `ping()`: production controls that belong in 1.0.
+8. **9** query cache, stages 1 and 2: builds on 1.1's after-commit foundation; large gains for read-mostly data on networked databases.
+9. **8.1** portability checker, **8.7** "queries avoided" report: unique to LunarPhaseORM, and built on what already exists (the fuzz tests' semantic model, sibling loading).
+10. **10** encryption, stages 2 and 3: blind indexes and crypto-shredding are not built into any Python ORM found, and erasure requests (GDPR, UU PDP) need them. Needs 7.1 (`BinaryField`, UUIDs) and 2.3 (`chunk()`).
+11. **7.4** relation aggregates, **7.5** inverse relations, **11.4** polymorphic and through relations: relation queries on a par with Laravel.
+12. **3.1** typed fields, **3.2** pytest plugin: the biggest developer-experience gains.
+13. **6** the decision about Rust, before 1.0.
+14. The rest as time allows. The strongest long-term differentiators are **7.6** (one-query relations), **7.14** (change feed), **8.3** (read-your-writes across requests), **8.4** (automatic pipelining) and **10.7** (tamper-evident history).
