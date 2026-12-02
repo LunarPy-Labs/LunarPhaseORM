@@ -311,7 +311,7 @@ Each idea was checked against other ORMs and tools on 2026-12-02. "Status" says 
 - **Status:** no ORM found that warns about this. Django ticket #13312, about NULL ordering differing between databases, has been open for 16 years; the fix is always left to the developer.
 - **Why:** a query can return different rows, or rows in a different order, on SQLite, PostgreSQL and MySQL. Developers who use SQLite locally and PostgreSQL in production only find out in production.
 - **How:**
-  - The rules already exist: [docs/database-differences.md](docs/database-differences.md) and the Python model of SQL semantics in the fuzz tests (`tests/test_query_fuzz.py`: three-valued logic, NULL order and case rules per dialect).
+  - The rules already exist: [docs/en/database-differences.md](docs/en/database-differences.md) and the Python model of SQL semantics in the fuzz tests (`tests/test_query_fuzz.py`: three-valued logic, NULL order and case rules per dialect).
   - Check the query AST when it is compiled:
     - `create_engine(..., portability="warn")` raises a `PortabilityWarning` with the caller's file and line;
     - `"strict"` raises an error instead.
@@ -458,11 +458,31 @@ await engine.cache.invalidate(Product)                                   # after
 - Without a cache backend, `.cache()` does nothing (debug log only), so the same code runs in tests and CLIs without Redis.
 - Queries inside a transaction neither read nor fill the cache. They must see their own uncommitted writes, and uncommitted data must never be cached.
 
+**Choosing a backend** (for the docs):
+
+| | `MemoryCache` (RAM) | `RedisCache` |
+|---|---|---|
+| Where | In each worker process | A separate Redis (or Valkey) server, shared |
+| Hit | About 7–12 µs (prototype, 9.2) | Plus one Redis round trip, typically 0.1–1 ms depending on the network (not measured yet) |
+| Several workers | One copy and one miss per worker | One miss fills the entry for every worker |
+| Invalidation across workers | Broadcast, applied a few milliseconds later (9.5) | Versions live in Redis and apply at once; one round trip per commit |
+| After a restart or deploy | Empty | Kept |
+| Memory | Multiplied by the number of workers | Central, limited by Redis `maxmemory` |
+| Needs | Nothing | A Redis server and the `redis` extra |
+
+- **RAM** suits one process, small applications and reference data (countries, categories, settings). It is the fastest, with no network at all.
+- **Redis** suits many workers or servers (`gunicorn -w 8`, several Kubernetes pods), and keeps entries across deploys. The gain is smaller: a PostgreSQL lookup of 820 µs against roughly 300 µs from Redis is about 2–3× faster, not 68×. It pays off most for heavy queries (joins, aggregates) that take milliseconds in the database.
+- **Both, in two tiers:** stage 4 in 9.7.
+
 ### 9.4 What is cached
 
 - **Key:** a hash of dialect + compiled SQL + parameters. The compiled SQL already contains the soft-delete scope, `with_trashed()`, `limit()` and so on, so every variant gets its own entry. The compiled query cache (7.7) makes the key nearly free.
 - **Value:** the driver rows as immutable tuples, plus the version of every table the query read (main table, joins, subqueries, relations loaded with it). Never model instances: they are mutable and would leak changes between requests. Each hit hydrates new instances, so dirty tracking, the identity map and sibling loading behave as usual.
 - **Limits:** a maximum number of entries or bytes (LRU), plus the TTL.
+- **Format in Redis:** the in-memory cache keeps the tuples as they are; Redis needs them serialised.
+  - **Never `pickle`:** anyone who can write to Redis could then run code in every worker that loads an entry.
+  - **Use a safe format:** msgpack or JSON, with type tags for the values JSON lacks (`datetime`, `date`, `Decimal`, `bytes`). Decoding must give back exactly what the driver returned, so a hit hydrates the same instances as a miss. Test this per dialect and field type.
+  - **Encrypted columns (10.3)** stay ciphertext in the entry; they are not decrypted before caching.
 
 ### 9.5 Automatic invalidation: table versions
 
@@ -506,6 +526,16 @@ app/orders.py:18    Order.where(...).cache(ttl=30)      hit rate 3%   → orders
 1. In-memory cache with `.cache(ttl=...)` and `__cache__`, table versions incremented after commit, TTL, LRU, and bypass inside transactions.
 2. Redis backend shared by workers (`redis` extra), or broadcast invalidation for the in-memory cache.
 3. Stampede protection with single-flight (8.5): when a popular entry expires, one request refreshes it. Plus `stale_while_revalidate`, which serves the old value while an asyncio task refreshes it.
+4. Two tiers: `TieredCache(MemoryCache(...), RedisCache(...))`, RAM in front of Redis.
+   - **Reads:**
+     - a hit in RAM costs microseconds;
+     - a miss in RAM reads Redis and copies the entry into RAM;
+     - a miss in both runs the query.
+   - **Version checks:** checking the table versions in Redis on every RAM hit would cost a round trip and lose the gain. Instead:
+     - each worker keeps the versions in memory;
+     - a commit increments them in Redis and broadcasts them over Redis pub/sub;
+     - RAM hits are checked against the local versions, as in the RAM-only mode.
+   - **Reconnecting:** while the pub/sub connection is down, a worker cannot know about other workers' commits. So it stops serving from RAM, and when it reconnects it reloads the versions from Redis.
 
 ---
 
