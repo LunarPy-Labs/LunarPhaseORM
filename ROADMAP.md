@@ -60,7 +60,7 @@ May - Jun               Jul - Aug           Sep - Oct           Nov - Dec       
 
 ### 🔷 Phase 9: Production Readiness (v1.0.0 STABLE)
 - **Target Timeline**: Februari 2027 – Maret 2027 *(1 - 1.5 Bulan)*
-- **Status**: 🚧 In progress (priorities 1 and 2 done)
+- **Status**: ✅ Priorities 1, 2 and 3 done (not released yet)
 - The original plan (SIMD JSON and zero-copy row parsing in Rust) was dropped. Rows arrive from the Python drivers (asyncpg, aiomysql, aiosqlite) as Python objects, so there is no binary row data for Rust to parse. The benchmarks also showed that crossing the Python/Rust boundary costs more than the ORM-level work it would speed up (see BENCHMARK.md). Phase 9 instead completes the features a 1.0 release needs.
 - **Priority 1:**
   - [x] `unique=True` / `index=True` on fields and composite indexes (`__indexes__`), created and dropped by migrations.
@@ -74,7 +74,7 @@ May - Jun               Jul - Aug           Sep - Oct           Nov - Dec       
   - [x] Savepoints for nested transactions.
 - **Priority 3:**
   - [x] Connection pool settings and read replicas.
-  - [ ] Benchmark suite against other ORMs in CI.
+  - [x] Benchmark suite against other ORMs in CI.
   - [x] Deprecate the unused Rust classes (`StateTracker`, `QueryCompiler`, `BatchAggregator`); removed in 1.0.0.
 
 ---

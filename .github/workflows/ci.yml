@@ -252,3 +252,47 @@ jobs:
           if grep -qi "skipped" pytest.log; then
             echo "::error::Integration tests were skipped"; exit 1
           fi
+
+  benchmarks:
+    name: Benchmarks vs other ORMs
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+
+      - name: Create virtualenv
+        run: |
+          python -m venv .venv
+          echo "VIRTUAL_ENV=$GITHUB_WORKSPACE/.venv" >> "$GITHUB_ENV"
+          echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+
+      - name: Build LunarPhaseORM & install the other ORMs
+        run: |
+          python -m pip install --upgrade pip maturin
+          maturin develop --release
+          pip install -r benchmarks/requirements-compare.txt
+
+      # Shared runners are noisy, so this job reports numbers and never fails
+      # on them; it fails only when a workload crashes. The table is shown on
+      # the run's summary page and the JSON is kept as an artifact.
+      - name: Compare with SQLAlchemy and Tortoise ORM
+        run: |
+          echo "### LunarPhaseORM vs other ORMs" >> "$GITHUB_STEP_SUMMARY"
+          python benchmarks/compare_orms.py --json-out orm-comparison.json | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the results
+        uses: actions/upload-artifact@v6
+        with:
+          name: orm-comparison
+          path: orm-comparison.json

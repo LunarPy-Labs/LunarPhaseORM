@@ -201,6 +201,7 @@ Measured with `benchmarks/orm_benchmark.py`; see [BENCHMARK.md](BENCHMARK.md) fo
 
 ### CI
 
+- New job "Benchmarks vs other ORMs": `benchmarks/compare_orms.py` runs the same workloads with LunarPhaseORM, SQLAlchemy 2.1 and Tortoise ORM 1.1 (pinned in `benchmarks/requirements-compare.txt`) and with hand-written `aiosqlite` statements, and shows the table on the run's summary page. It reports numbers and never fails because of them. Results are in BENCHMARK.md.
 - Integration tests against live MySQL 8.4 and PostgreSQL 17 servers. The job runs the whole suite, so the query fuzz tests and the cross-dialect tests also run against both servers.
 - A web integrations job tests Pydantic, FastAPI, Starlette, Litestar and Sanic in two configurations: Python 3.9 with the minimum framework versions, and Python 3.13 with the newest releases. Skipped tests fail the job, so a framework that fails to install cannot pass unnoticed. The framework test dependencies moved to a new `test-integrations` extra.
 - Differential fuzz tests of the query compiler on SQLite, MySQL and PostgreSQL. They check random queries against a Python model of SQL semantics, including three-valued logic and each dialect's NULL ordering and case rules. The queries cover `WHERE`, `ORDER BY`/`LIMIT`/`OFFSET`, `GROUP BY`/`HAVING` and set operations, over int, float, text, datetime, boolean and JSON-path values, and check the Python types of results.

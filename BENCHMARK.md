@@ -1,6 +1,6 @@
 # 📊 LunarPhaseORM Performance Benchmarks
 
-End-to-end measurements of the operations applications actually perform: reading and writing model attributes, hydrating query results, saving rows, and loading relations. The numbers come from [`benchmarks/orm_benchmark.py`](benchmarks/orm_benchmark.py), which you can run yourself.
+End-to-end measurements of the operations applications actually perform: reading and writing model attributes, hydrating query results, saving rows, and loading relations. The numbers come from [`benchmarks/orm_benchmark.py`](benchmarks/orm_benchmark.py) and, for the comparison with other ORMs, [`benchmarks/compare_orms.py`](benchmarks/compare_orms.py). You can run both yourself.
 
 ---
 
@@ -80,12 +80,55 @@ Measured findings that changed the design:
 
 ---
 
+## 4. ⚖️ Compared with other async ORMs
+
+[`benchmarks/compare_orms.py`](benchmarks/compare_orms.py) runs the same workloads with LunarPhaseORM, SQLAlchemy and Tortoise ORM, plus the same statements written by hand on `aiosqlite` as the floor. Every ORM uses SQLite in memory through `aiosqlite`, so the table compares the work each ORM adds on top of the same driver. Each ORM runs in its own process; each of the 5 repeats starts from an empty database, and the table shows the median.
+
+Measured on the machine above with CPython 3.13.11:
+
+| Workload | aiosqlite (no ORM) 0.22.1 | LunarPhaseORM 0.2.0+ | SQLAlchemy 2.1.9 | Tortoise ORM 1.1.9 |
+|---|---:|---:|---:|---:|
+| Insert 1000 rows one by one, in one transaction | 28.6 ms | **35.7 ms** | 188.1 ms | 42.5 ms |
+| Insert 1000 rows with one bulk call | 1.2 ms | **4.9 ms** | 8.5 ms | 6.1 ms |
+| Load 1000 rows as objects | 0.7 ms | **1.3 ms** | 3.7 ms | 3.6 ms |
+| Fetch 500 rows by primary key, one query each | 14.3 ms | **21.0 ms** | 95.5 ms | 44.1 ms |
+| Change one field of 1000 loaded rows and save, in one transaction | 0.7 ms | 33.6 ms | **8.8 ms** | 37.8 ms |
+| Load 100 authors with their 10 posts | 0.7 ms | **1.4 ms** | 4.9 ms | 3.8 ms |
+
+Lower is better; the fastest ORM is in bold.
+
+How each ORM is used, following its documentation:
+
+| Workload | LunarPhaseORM | SQLAlchemy | Tortoise ORM |
+|---|---|---|---|
+| Insert one by one | `create()` | `add()` + `flush()`, so each row is inserted and gets its id at once | `create()` |
+| Bulk insert | `bulk_create(dicts)` | `insert(Model).returning(Model)` with dicts | `bulk_create(objects)` |
+| Load rows | `all()` | `session.scalars(select(Model))` | `all()` |
+| By primary key | `where(id=...).first()` | `session.get()` in a new session | `get(id=...)` |
+| Update | `save()` per object (changed column only) | change the objects, then `commit()` | `save()` per object (every column) |
+| Relations | `with_relations("posts")` | `selectinload(Author.posts)` | `prefetch_related("posts")` |
+
+SQLAlchemy uses `AsyncSession(expire_on_commit=False)`, as its asyncio documentation recommends.
+
+What the numbers show:
+
+- **Update:** SQLAlchemy's unit of work sends the 1000 `UPDATE`s as one batched `executemany`, so it is about 4× faster than LunarPhaseORM and Tortoise, which run one statement per `save()`. For set-based changes, `query.update(qty=Item.qty + 1)` is a single statement in LunarPhaseORM. Batching the statements of `UnitOfWork.commit()` the same way is a possible improvement.
+- **Insert one by one:** most of SQLAlchemy's time goes into flushing its unit of work once per row. Adding every object and committing once is its bulk path.
+- Elsewhere LunarPhaseORM adds the least on top of the driver, between 0.6 µs (loading a row) and 13 µs (a lookup by primary key) per row or query.
+
+The CI job "Benchmarks vs other ORMs" runs the script on every push and pull request (pinned versions in `benchmarks/requirements-compare.txt`) and shows the table on the run's summary page. Shared CI machines are noisy, so the job reports the numbers but never fails because of them.
+
+---
+
 ## 💻 Reproduce
 
 ```bash
 maturin develop --release --extras test
 python benchmarks/orm_benchmark.py          # Markdown table
 python benchmarks/orm_benchmark.py --json   # raw numbers
+
+pip install -r benchmarks/requirements-compare.txt
+python benchmarks/compare_orms.py           # compared with SQLAlchemy and Tortoise ORM
 ```
 
 To get the "before" columns, check out commit `37c30c0` and run the same script against it. Use `LUNARPHASE_DISABLE_RUST=1` for the Python-tracker column.
