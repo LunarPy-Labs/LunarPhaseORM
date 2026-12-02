@@ -70,7 +70,7 @@ May - Jun               Jul - Aug           Sep - Oct           Nov - Dec       
 - **Priority 2:**
   - [ ] Seeders and factories (`make:seeder`, `db:seed`).
   - [x] Model hooks (`before_save`, `after_delete`, ...) and soft deletes.
-  - [ ] `BelongsToMany` (pivot tables) and nested eager loading (`with_relations("posts.comments")`).
+  - [x] `BelongsToMany` (pivot tables) and nested eager loading (`with_relations("posts.comments")`).
   - [x] Savepoints for nested transactions.
 - **Priority 3:**
   - [ ] Connection pool settings and read replicas.

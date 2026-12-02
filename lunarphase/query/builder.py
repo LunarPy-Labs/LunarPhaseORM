@@ -28,7 +28,7 @@ from lunarphase.core.ast import (
     as_operand,
 )
 from lunarphase.core.fields import FieldDescriptor, FloatField, IntegerField, PrimaryKeyField, _utc_now
-from lunarphase.core.relations import attach_siblings
+from lunarphase.core.relations import _relation_tree, attach_siblings, eager_load_tree
 from lunarphase.core.uow import current_unit_of_work
 from lunarphase.db.engine import get_engine
 
@@ -494,10 +494,10 @@ class QueryBuilder(Generic[T]):
         return scope if self._where is None else BooleanOp("AND", [self._where, scope])
 
     def with_relations(self, *relations: str) -> "QueryBuilder[T]":
-        for name in relations:
-            descriptor = getattr(self.model_cls, name, None)
-            if not hasattr(descriptor, "eager_load"):
-                raise ValueError(f"{self.model_cls.__name__} has no relation named {name!r}")
+        """Load relations with the results, one query per relation: ``"posts"``,
+        or nested with dots: ``"posts.comments.author"`` (also loads ``posts``
+        and ``posts.comments``)."""
+        _relation_tree(self.model_cls, relations)  # unknown names fail here, not at all()
         q = self._clone()
         q._with_relations.extend(relations)
         return q
@@ -814,8 +814,8 @@ class QueryBuilder(Generic[T]):
         columns, rows = await get_engine().fetch_rows(sql, tuple(params))
         # Identity map inside `async with uow.begin()`; siblings for relation batching.
         instances = self.model_cls._hydrate_rows(columns, rows, self._sibling_loading)
-        for rel_name in self._with_relations:
-            await getattr(self.model_cls, rel_name).eager_load(instances)
+        if self._with_relations:
+            await eager_load_tree(instances, _relation_tree(self.model_cls, self._with_relations))
 
         return instances
 

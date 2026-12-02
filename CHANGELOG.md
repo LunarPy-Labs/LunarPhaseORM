@@ -116,6 +116,11 @@ Measured with `benchmarks/orm_benchmark.py`; see [BENCHMARK.md](BENCHMARK.md) fo
   - A failed commit is answered by the app's error handling, so a handler registered for the exception can choose the status. Sanic would otherwise only log errors from response middleware and send the original response.
   - The engine is connected and disconnected with the server, in every worker.
 - `get_or_404(Model, pk)` for FastAPI, Litestar and Sanic.
+- **Many-to-many relations:** `BelongsToMany(Target, through=PivotModel)` (or `through="table"`), for example `Post.tags` and `Tag.posts`.
+  - `await post.tags` loads the related rows with one `JOIN` through the pivot table. Sibling loading, concurrent access batching and `with_relations("tags")` work as for the other relations, and rows that several owners share are one instance.
+  - `post.tags.attach(*targets, **pivot_values)`, `detach(*targets)` and `sync(targets)` change the pivot rows. They accept instances or keys, skip existing links, fill the pivot model's defaults and clear the cached relation.
+  - Pivot columns are found from the pivot's foreign keys, or named with `foreign_key=` / `related_key=` (needed for a model related to itself).
+- **Nested eager loading:** `with_relations("posts.comments.author")` loads relations of the related rows, one query per relation and level. Every name in the path is checked when the query is built.
 - **Model hooks:** `before_save` / `after_save`, `before_create` / `after_create`, `before_update` / `after_update`, `before_delete` / `after_delete` and `before_restore` / `after_restore`, as plain or `async` methods on a model.
   - An exception in a hook stops the operation. When a model defines an `after_*` hook, the write and its hooks run in one transaction (a savepoint inside an existing one), and the instance is restored when it rolls back.
   - `UnitOfWork.commit()` runs the hooks inside its own transaction. `bulk_create()`, `query.update()` and `query.delete()` run no hooks.

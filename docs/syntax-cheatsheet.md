@@ -28,6 +28,7 @@ from lunarphase import (
     HasMany,
     BelongsTo,
     HasOne,
+    BelongsToMany,
     
     # Database Engine Setup
     create_engine,
@@ -267,6 +268,18 @@ authors = await Author.with_relations("posts").all()
 for author in authors:
     for post in await author.posts:  # served from memory, no query
         print(author.name, post.title)
+
+# Nested eager loading: one query per relation and level
+authors = await Author.with_relations("posts.comments.author", "posts.tags").all()
+
+# Many-to-many through a pivot model (or through="table_name")
+class Post(Model):
+    tags = BelongsToMany(lambda: Tag, through=lambda: PostTag)
+
+tags = await post.tags
+await post.tags.attach(python, sql)    # instances or primary keys
+await post.tags.detach(sql)            # or detach() for all
+await post.tags.sync([python, rust])   # {"attached": [...], "detached": [...]}
 ```
 
 ---

@@ -1,6 +1,6 @@
 # Relations & Auto-Batching Tutorial
 
-This document covers relationship descriptors (`HasMany`, `BelongsTo`, `HasOne`), eager loading, and the `DeferredAutoBatcher` micro-task scheduling engine.
+This document covers relationship descriptors (`HasMany`, `BelongsTo`, `HasOne`, `BelongsToMany`), eager loading, and the `DeferredAutoBatcher` micro-task scheduling engine.
 
 ---
 
@@ -54,6 +54,36 @@ class Author(Model):
 
 Deleting an author then deletes their posts in the database (`ON DELETE CASCADE`). See [Foreign Keys](models-and-fields.md#foreign-keys-foreignkeyfield).
 
+### Many-to-Many (`BelongsToMany`)
+
+A many-to-many relation goes through a **pivot table** with one row per link. Declare the pivot as a model, so migrations create it with its foreign keys and a unique index:
+
+```python
+from lunarphase import BelongsToMany, ForeignKeyField, Index
+
+class Post(Model):
+    title = StringField()
+    tags = BelongsToMany(lambda: Tag, through=lambda: PostTag)
+
+class Tag(Model):
+    name = StringField()
+    posts = BelongsToMany(Post, through=lambda: PostTag)
+
+class PostTag(Model):
+    __tablename__ = "post_tags"
+    post_id = ForeignKeyField(Post, on_delete="CASCADE", nullable=False)
+    tag_id = ForeignKeyField(Tag, on_delete="CASCADE", nullable=False)
+    __indexes__ = [Index("post_id", "tag_id", unique=True)]
+```
+
+The pivot columns are found from the pivot's `ForeignKeyField`s (else `post_id` / `tag_id` from the class names). Name them with `foreign_key=` (the owner's side) and `related_key=` (the other side), which a model related to itself needs. `through=` also takes a table name when the pivot has no model:
+
+```python
+class User(Model):
+    name = StringField()
+    following = BelongsToMany(lambda: User, through="follows", foreign_key="follower_id", related_key="followed_id")
+```
+
 ---
 
 ## 2. Relationship Access Syntax
@@ -74,7 +104,28 @@ author = await post.author  # Returns Optional[Author]
 # Accessing HasOne
 author = await Author.where(id=1).first()
 profile = await author.profile  # Returns Optional[Profile]
+
+# Accessing BelongsToMany
+tags = await post.tags  # Returns List[Tag]
 ```
+
+### 2.2 Linking Many-to-Many Rows
+
+`post.tags` is awaitable and also changes the pivot rows. Pass instances or primary keys:
+
+```python
+await post.tags.attach(python, sql)          # adds links; already linked tags are skipped
+await post.tags.attach(rust.id, added_by=7)  # keyword arguments fill extra pivot columns
+await post.tags.detach(sql)                  # removes that link
+await post.tags.detach()                     # removes every link of this post
+result = await post.tags.sync([python, rust])
+# {"attached": [rust.id], "detached": [...]}: exactly these tags are linked afterwards
+```
+
+- `attach()` and `detach()` return how many links they added or removed. `attach()` and `sync()` run in one transaction.
+- With a pivot model, new links get its field defaults (`bulk_create()`), but its hooks do not run. Links are removed with `DELETE`.
+- They clear the cached `tags` of `post`. Other instances that loaded the relation (for example `tag.posts`) keep their cached lists until reloaded or `clear_relation_cache()`.
+- Related rows of a `SoftDeletes` model that are deleted are left out of `await post.tags`.
 
 ---
 
@@ -100,7 +151,7 @@ for author in authors:
     print(author.name, len(posts))            # later iterations: served from memory
 ```
 
-This works for `HasMany`, `HasOne` and `BelongsTo`, and nests. The posts loaded above are siblings too, so `for post in await author.posts: await post.comments` adds a single query for all comments.
+This works for `HasMany`, `HasOne`, `BelongsTo` and `BelongsToMany`, and nests. The posts loaded above are siblings too, so `for post in await author.posts: await post.comments` adds a single query for all comments.
 
 - **Caching.** Relations loaded this way stay cached on the instances. Call `instance.clear_relation_cache("posts")` (or with no arguments for all relations), or query again, to see rows written later. A changed foreign key is detected and reloaded automatically.
 - **Single instances.** An instance that is not part of a multi-row result, e.g. from `first()` or `create()`, has no siblings. Each access queries again and nothing is cached.
@@ -143,4 +194,20 @@ async def eager_loading_tutorial():
             print(f"- {author.name}: {post.title}")
 ```
 
-`with_relations()` works for `HasMany`, `HasOne` and `BelongsTo`, and accepts several names at once (`with_relations("posts", "profile")`). Unknown relation names raise `ValueError`.
+`with_relations()` works for every relation type and accepts several names at once (`with_relations("posts", "profile")`). Unknown relation names raise `ValueError`.
+
+### Nested Relations
+
+Join relation names with dots to load relations of the related rows, one query per relation at every level:
+
+```python
+authors = await Author.with_relations("posts.comments.author", "posts.tags").all()
+# 5 queries: authors, posts, comments, the comments' authors, tags
+
+for author in authors:
+    for post in await author.posts:            # from memory
+        for comment in await post.comments:    # from memory
+            print((await comment.author).name)  # from memory
+```
+
+`"posts.comments"` loads `posts` too. A row whose relation is empty (or a `NULL` foreign key) simply has nothing loaded below it. Rows that several parents share (the same tag on two posts) are loaded once.
