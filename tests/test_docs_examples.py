@@ -138,6 +138,19 @@ def test_tutorial(tmp_path):
     expect("factories-demo.txt", project.python("factories_demo.py"))
 
 
+def test_docs_nav_lists_every_page_once():
+    """mkdocs.yml's nav: each docs/en page once, each section once (both are easy to break when editing)."""
+    root = TUTORIAL.parent.parent
+    config = (root / "mkdocs.yml").read_text()
+    nav = config[config.index("\nnav:\n"):]
+    sections = re.findall(r"^  - ([^:\n]+):\s*$", nav, re.M)
+    pages = re.findall(r"^\s+- (?:[^\n]*: )?([\w/.-]+\.md)\s*$", nav, re.M)
+    assert len(sections) == len(set(sections)), sections
+    assert sorted(pages) == sorted(set(pages)), [p for p in pages if pages.count(p) > 1]
+    on_disk = sorted(str(p.relative_to(root / "docs" / "en")) for p in (root / "docs" / "en").rglob("*.md"))
+    assert sorted(pages) == on_disk
+
+
 def test_cheat_sheet():
     """docs_src/reference/cheatsheet.py: every snippet of the cheat sheet, with checks."""
     done = subprocess.run(
