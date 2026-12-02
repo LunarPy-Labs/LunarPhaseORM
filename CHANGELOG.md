@@ -214,7 +214,7 @@ Measured with `benchmarks/orm_benchmark.py`; see [BENCHMARK.md](BENCHMARK.md) fo
 
 ### Documentation
 
-- The documentation is in English and Indonesian (language switch in the header; untranslated pages show the English text).
+- The documentation is in English and Indonesian, page for page (language switch in the header). Translated guides keep the English heading ids, so a link to a section works in both languages.
 - A new tutorial teaches LunarPhaseORM step by step by building a small blog, in ten chapters: first program and `async`/`await`; models and migrations; create/read/update/delete; finding data; relations and the N+1 problem; changing models (a new column, many-to-many tags, `rollback`); transactions and the Unit of Work; a FastAPI web API; factories, seeders and API tests with pytest; and going to production (PostgreSQL/MySQL, configuration, deployments, connection pools, a checklist). Every chapter explains each line, lists common mistakes with their exact error messages, and compares with Laravel, Django and SQLAlchemy.
 - The tutorial's programs and their printed output come from `docs_src/tutorial/`, which `tests/test_docs_examples.py` runs step by step, so the docs cannot drift from the library. The web API chapter runs in the integrations job, with both the minimum and the newest framework versions.
 - A new home page for newcomers. The previous overview's module table moved to Core Architecture.

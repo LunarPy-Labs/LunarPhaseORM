@@ -141,7 +141,7 @@ Nilai default-nya sudah cukup untuk memulai. Dua hal yang perlu diketahui:
 - **Setiap worker punya pool-nya sendiri.** Dengan `--workers 4` dan `pool_size=10`, aplikasi bisa membuka sampai 40 koneksi. Database punya batas, default-nya 100 di PostgreSQL dan 151 di MySQL, yang dibagi dengan semua program lain yang memakainya. Jaga `workers × pool_size` tetap jauh di bawah batas itu.
 - **MySQL menutup koneksi yang menganggur** setelah `wait_timeout` (default 8 jam, sering lebih singkat di penyedia hosting). Isi `pool_recycle` di bawah angka itu, supaya pool mengganti koneksi sebelum MySQL memutusnya.
 
-SQLite tidak punya server dan memakai satu koneksi, jadi opsi-opsi ini diterima lalu diabaikan di sana; kode yang sama tetap berjalan di test. Semua opsinya ada di [Connection Pools](../getting-started.md#connection-pools).
+SQLite tidak punya server dan memakai satu koneksi, jadi opsi-opsi ini diterima lalu diabaikan di sana; kode yang sama tetap berjalan di test. Semua opsinya ada di [Connection pool](../getting-started.md#connection-pools).
 
 ## Matikan `echo`
 
@@ -158,7 +158,7 @@ engine = create_engine(
 )
 ```
 
-Kamu tidak membutuhkan ini untuk memulai. Lihat [Read Replicas](../getting-started.md#read-replicas) saat waktunya tiba.
+Kamu tidak membutuhkan ini untuk memulai. Lihat [Read replica](../getting-started.md#read-replicas) saat waktunya tiba.
 
 ## Checklist
 
@@ -214,4 +214,4 @@ Kamu tidak membutuhkan ini untuk memulai. Lihat [Read Replicas](../getting-start
 
 - [Cara kerjanya](../concepts/how-it-works.md) menjelaskan apa yang terjadi di dalam LunarPhaseORM.
 - [Glosarium](../concepts/glossary.md) berisi istilah-istilah yang dipakai di dokumentasi ini.
-- Panduan (dalam bahasa Inggris) membahas setiap fitur secara detail: [Querying](../query-builder.md), [Relations](../relations-and-batching.md), [Transactions and the Unit of Work](../unit-of-work.md), [Migrations](../migrations-cli.md), [Web frameworks](../web-frameworks.md), dan [Database differences](../database-differences.md).
+- Panduan membahas setiap fitur secara detail: [Query](../query-builder.md), [Relasi](../relations-and-batching.md), [Transaksi dan Unit of Work](../unit-of-work.md), [Migrasi](../migrations-cli.md), [Framework web](../web-frameworks.md), dan [Perbedaan antar database](../database-differences.md).

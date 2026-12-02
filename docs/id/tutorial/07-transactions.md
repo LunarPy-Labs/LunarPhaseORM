@@ -68,7 +68,7 @@ Kedua langkah dijalankan dan di-commit bersama-sama.
 
 !!! tip "Transaksi di dalam transaksi"
 
-    `transaction()` di dalam transaksi lain menjadi **savepoint**: kalau blok di dalam gagal, hanya perubahan blok itu yang dibatalkan, dan transaksi luarnya bisa berlanjut. Lihat [Nested Transactions](../unit-of-work.md#nested-transactions-savepoints).
+    `transaction()` di dalam transaksi lain menjadi **savepoint**: kalau blok di dalam gagal, hanya perubahan blok itu yang dibatalkan, dan transaksi luarnya bisa berlanjut. Lihat [Transaksi bersarang](../unit-of-work.md#nested-transactions-savepoints).
 
 ## Unit of Work: menyimpan untukmu
 

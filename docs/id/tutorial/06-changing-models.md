@@ -74,7 +74,7 @@ LunarPhaseORM membandingkan model dengan database dan menemukan tiga perubahan. 
 
 !!! note "Kolom wajib tanpa default"
 
-    Seandainya kamu menulis `IntegerField(nullable=False)` tanpa `default=`, postingan yang sudah ada tidak punya nilai untuk diisikan. LunarPhaseORM lalu menambahkan kolomnya sebagai nullable dulu; kamu mengisi nilainya, dan migrasi berikutnya menjadikannya wajib. Memberi `default=` menghindari langkah tambahan itu. Lihat [Changed Columns](../migrations-cli.md#adding-a-not-null-column-to-a-table-with-rows).
+    Seandainya kamu menulis `IntegerField(nullable=False)` tanpa `default=`, postingan yang sudah ada tidak punya nilai untuk diisikan. LunarPhaseORM lalu menambahkan kolomnya sebagai nullable dulu; kamu mengisi nilainya, dan migrasi berikutnya menjadikannya wajib. Memberi `default=` menghindari langkah tambahan itu. Lihat [Kolom wajib di tabel yang sudah berisi data](../migrations-cli.md#adding-a-not-null-column-to-a-table-with-rows).
 
 ## Jalankan
 

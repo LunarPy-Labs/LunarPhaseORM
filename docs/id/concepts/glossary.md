@@ -29,7 +29,7 @@ Istilah-istilah yang dipakai di dokumentasi ini, dengan bahasa sederhana, besert
 :   Create, read, update, delete (membuat, membaca, mengubah, menghapus): empat operasi dasar pada data. ([Bab 3](../tutorial/03-crud.md))
 
 **Dialect**
-:   Varian SQL yang dipakai sebuah database. SQLite, PostgreSQL, dan MySQL berbeda dalam detail, jadi LunarPhaseORM menulis SQL untuk masing-masing. ([Database differences](../database-differences.md))
+:   Varian SQL yang dipakai sebuah database. SQLite, PostgreSQL, dan MySQL berbeda dalam detail, jadi LunarPhaseORM menulis SQL untuk masing-masing. ([Perbedaan antar database](../database-differences.md))
 
 **Dirty** (kotor)
 :   Object yang atributnya berubah sejak dimuat atau disimpan. `save()` hanya menulis kolom yang berubah. ([Bab 3](../tutorial/03-crud.md#mengubah))

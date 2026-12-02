@@ -82,7 +82,7 @@ Pisahkan kondisi dengan koma, dan sebuah baris harus cocok dengan **semuanya**. 
 
 !!! info "`ilike()` atau `like()`?"
 
-    `like()` mengikuti aturan masing-masing database: SQLite mengabaikan huruf besar-kecil, PostgreSQL tidak. `ilike()` mengabaikan huruf besar-kecil di semua database, jadi jawabannya sama di mana pun. Lihat [Database differences](../database-differences.md) untuk detailnya.
+    `like()` mengikuti aturan masing-masing database: SQLite mengabaikan huruf besar-kecil, PostgreSQL tidak. `ilike()` mengabaikan huruf besar-kecil di semua database, jadi jawabannya sama di mana pun. Lihat [Perbedaan antar database](../database-differences.md) untuk detailnya.
 
 ## Operator lainnya
 
@@ -235,4 +235,4 @@ Untuk menjalankannya lagi, mulai dengan `lunarphase fresh --force`, karena data 
 
 **Ringkasan:** kamu menyaring dengan `where()`, menggabungkan kondisi dengan koma (AND) dan `or_()` (OR), memakai operator perbandingan dan pola, mengurutkan dengan `order_by()`, membatasi dengan `limit()`, menghitung dengan `count()` dan `exists()`, membagi halaman dengan `paginate()`, dan memakai ulang sebuah query.
 
-**Berikutnya:** [5. Relasi antar tabel](05-relations.md), tempat postingan dan penulis terhubung sebagai object. Untuk semua opsi query, lihat panduan [Querying](../query-builder.md) (dalam bahasa Inggris).
+**Berikutnya:** [5. Relasi antar tabel](05-relations.md), tempat postingan dan penulis terhubung sebagai object. Untuk semua opsi query, lihat panduan [Query](../query-builder.md).

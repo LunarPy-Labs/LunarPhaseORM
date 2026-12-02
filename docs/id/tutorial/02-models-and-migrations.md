@@ -69,7 +69,7 @@ Jenis field yang dipakai di tutorial ini:
 | `JSONField` | `dict`, `list`, ... | `{"tags": ["python"]}` |
 | `ForeignKeyField` | `id` dari baris lain | `1` |
 
-Semua opsinya ada di [Models and fields](../models-and-fields.md).
+Semua opsinya ada di [Model dan field](../models-and-fields.md).
 
 ## Apa itu migrasi?
 

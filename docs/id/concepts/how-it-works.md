@@ -1,6 +1,6 @@
 # Cara kerja LunarPhaseORM
 
-Tutorial menunjukkan apa yang perlu ditulis. Halaman ini menjelaskan apa yang terjadi di baliknya, dengan bahasa sederhana, supaya kamu bisa menebak apa yang akan dilakukan LunarPhaseORM dan memahami error-nya. Untuk detail di level kode, lihat [Core Architecture](../architecture.md) (dalam bahasa Inggris).
+Tutorial menunjukkan apa yang perlu ditulis. Halaman ini menjelaskan apa yang terjadi di baliknya, dengan bahasa sederhana, supaya kamu bisa menebak apa yang akan dilakukan LunarPhaseORM dan memahami error-nya. Untuk detail di level kode, lihat [Arsitektur inti](../architecture.md).
 
 ---
 

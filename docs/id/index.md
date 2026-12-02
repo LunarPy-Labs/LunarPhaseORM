@@ -38,7 +38,7 @@ LunarPhaseORM mengubah baris-baris ini menjadi dua perintah `SELECT`, lalu mengu
 - **Tidak ada query "N+1" yang tidak disengaja.** Mengulang daftar penulis lalu membaca postingan setiap penulis hanya menjalankan *satu* query tambahan, bukan satu per penulis. ([Bagaimana caranya?](relations-and-batching.md))
 - **Hasil yang sama di setiap database.** Di bagian di mana SQLite, PostgreSQL, dan MySQL berbeda pendapat (huruf besar-kecil, urutan nilai kosong), ada opsi yang memberi satu jawaban di mana pun. ([Detail](database-differences.md))
 - **Migrasi dibuatkan untukmu.** Ubah sebuah model, jalankan `lunarphase make:migration`, dan SQL untuk memperbarui tabel dibuat otomatis. Nama perintahnya (`migrate`, `rollback`, `fresh`, `db:seed`) sama seperti di Laravel.
-- **Siap untuk aplikasi web.** Integrasi FastAPI, Litestar, Sanic, dan Starlette memberi setiap request transaksinya sendiri. ([Web frameworks](web-frameworks.md))
+- **Siap untuk aplikasi web.** Integrasi FastAPI, Litestar, Sanic, dan Starlette memberi setiap request transaksinya sendiri. ([Framework web](web-frameworks.md))
 - **Diuji dan diukur.** Test suite dijalankan di SQLite, PostgreSQL, dan MySQL, dan benchmark melawan SQLAlchemy serta Tortoise ORM dijalankan di setiap perubahan ([BENCHMARK.md](https://github.com/LunarPy-Labs/LunarPhaseORM/blob/main/BENCHMARK.md)).
 
 ---
@@ -104,8 +104,6 @@ LunarPhaseORM membutuhkan Python 3.9 atau lebih baru. Dokumentasi ini untuk vers
 | [Pindah dari](coming-from/laravel.md) | menerjemahkan apa yang kamu tahu dari Laravel, Django, atau SQLAlchemy | tabel berdampingan |
 | [Referensi](syntax-cheatsheet.md) | mencari sesuatu dengan cepat, atau memperbaiki error | cheat sheet, FAQ, dan pemecahan masalah |
 | [Konsep](concepts/how-it-works.md) | memahami apa yang terjadi di dalamnya | penjelasan dan diagram |
-
-Panduan, halaman "Pindah dari", dan referensi sementara masih dalam bahasa Inggris.
 
 Setiap contoh kode di tutorial dan cheat sheet, beserta output yang ditampilkan di bawahnya, dijalankan oleh test suite proyek ini, jadi keduanya selalu sesuai dengan versi terbaru.
 
