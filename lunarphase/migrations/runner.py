@@ -5,7 +5,7 @@ import time
 from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator, Dict, List, Optional, Sequence, Tuple
 
-from lunarphase.db.engine import get_engine
+from lunarphase.db.engine import get_engine, on_primary
 from lunarphase.migrations.diff import MigrationDiff
 from lunarphase.migrations.schema import SchemaExtractor
 
@@ -56,6 +56,7 @@ class MigrationRunner:
     def __init__(self, migrations_dir: str = MIGRATIONS_DIR):
         self.migrations_dir = migrations_dir
 
+    @on_primary
     async def init_migration_table(self):
         engine = get_engine()
         dialect = engine.dialect
@@ -95,6 +96,7 @@ class MigrationRunner:
                 await engine.execute(f"ALTER TABLE {MIGRATIONS_TABLE} ADD COLUMN batch INTEGER;")
                 await engine.execute(f"UPDATE {MIGRATIONS_TABLE} SET batch = id WHERE batch IS NULL;")
 
+    @on_primary
     async def applied(self) -> List[Dict[str, Any]]:
         """Applied migrations in the order they ran: ``id``, ``name``, ``batch``, ``applied_at``."""
         await self.init_migration_table()
@@ -119,6 +121,7 @@ class MigrationRunner:
         spec.loader.exec_module(mod)
         return mod
 
+    @on_primary
     async def make_migration(self, name: str, models: list) -> Optional[str]:
         safe_name = _safe_migration_name(name)
         plan = await MigrationDiff.generate_plan(models)
@@ -145,6 +148,7 @@ class MigrationRunner:
         print(f"Created migration file: {filepath}")
         return filepath
 
+    @on_primary
     async def status(self) -> Tuple[List[Dict[str, Any]], List[str]]:
         """Return (applied rows incl. ``batch``, pending file names)."""
         applied = await self.applied()
@@ -155,6 +159,7 @@ class MigrationRunner:
     # ------------------------------------------------------------------
     # migrate
     # ------------------------------------------------------------------
+    @on_primary
     async def migrate(self, step: bool = False) -> List[str]:
         """Apply pending migrations as one new batch (``step=True``: one batch
         each, so they can be rolled back one by one). Returns their names."""
@@ -185,6 +190,7 @@ class MigrationRunner:
     # ------------------------------------------------------------------
     # rollback / reset / refresh / fresh
     # ------------------------------------------------------------------
+    @on_primary
     async def rollback(self, step: Optional[int] = None, batch: Optional[int] = None) -> List[str]:
         """Revert the last batch; or the last ``step`` migrations; or batch
         number ``batch``. Returns the reverted names, newest first."""
@@ -200,15 +206,18 @@ class MigrationRunner:
             targets = [r for r in newest_first if r["batch"] == wanted]
         return await self._revert(targets)
 
+    @on_primary
     async def reset(self) -> List[str]:
         """Revert every applied migration, newest first."""
         return await self._revert(list(reversed(await self.applied())))
 
+    @on_primary
     async def refresh(self, step: Optional[int] = None) -> Tuple[List[str], List[str]]:
         """``reset()`` (or ``rollback(step=step)``) followed by ``migrate()``."""
         reverted = await (self.rollback(step=step) if step is not None else self.reset())
         return reverted, await self.migrate()
 
+    @on_primary
     async def fresh(self) -> Tuple[List[str], List[str]]:
         """Drop every table in the database (not only migrated ones), then
         apply all migrations as batch 1. Returns (dropped tables, applied)."""
@@ -241,6 +250,7 @@ class MigrationRunner:
             print(f"Successfully rolled back: {fname}")
         return [r["name"] for r in rows]
 
+    @on_primary
     async def drop_all_tables(self) -> List[str]:
         """Drop every table of the current database / schema, with foreign
         keys ignored. Returns the dropped table names."""

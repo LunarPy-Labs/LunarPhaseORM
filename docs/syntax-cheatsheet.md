@@ -70,6 +70,15 @@ engine = create_engine("postgres://user:pass@localhost:5432/dbname")
 # MySQL
 engine = create_engine("mysql://user:pass@localhost:3306/dbname")
 
+# Pool settings and read replicas (SELECTs outside transactions go to replicas)
+engine = create_engine(
+    "postgresql://user:pass@primary/db",
+    pool_size=20, pool_recycle=1800, connect_timeout=5,
+    replicas=["postgresql://user:pass@replica1/db"],
+)
+with engine.primary():   # force the primary for a block
+    ...
+
 # Print every SQL statement (logger "lunarphase.sql")
 engine = create_engine("sqlite:///app.db", echo=True)
 ```

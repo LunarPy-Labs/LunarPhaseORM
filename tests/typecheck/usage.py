@@ -3,7 +3,7 @@
 `mypy lunarphase tests/typecheck` must pass. Each assert_type pins what an
 editor or type checker infers for typical code.
 """
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from typing_extensions import assert_type
 
@@ -50,6 +50,10 @@ class Comment(SoftDeletes):
 async def usage() -> None:
     engine = create_engine("sqlite:///:memory:", echo=True)
     assert_type(engine, DatabaseEngine)
+    pooled = create_engine("postgresql://db/app", pool_size=5, pool_recycle=60.0, replicas=["postgresql://r/app"])
+    assert_type(pooled.replicas, Tuple[DatabaseEngine, ...])
+    async with pooled.primary():
+        pass
 
     query = Post.where(Post.views > 10).order_by("title", nulls="last").limit(5)
     assert_type(query, QueryBuilder[Post])

@@ -6,7 +6,7 @@ from typing import Any, Dict, List, NamedTuple, Set, Tuple, Type
 from lunarphase._rust import rust_attr
 from lunarphase.core.fields import ForeignKeyField
 from lunarphase.core.model import Model
-from lunarphase.db.engine import get_engine
+from lunarphase.db.engine import get_engine, on_primary
 from lunarphase.migrations.columns import ColumnChange, alter_statements, column_changes, extract_columns, sqlite_rebuild
 from lunarphase.migrations.schema import (
     MANAGED_INDEX_PREFIXES,
@@ -127,6 +127,7 @@ def _describe(changes: List[ColumnChange]) -> str:
 
 class MigrationDiff:
     @staticmethod
+    @on_primary
     async def generate_plan(models: List[Type[Model]]) -> MigrationPlan:
         """The SQL bringing the database to ``models``.
 

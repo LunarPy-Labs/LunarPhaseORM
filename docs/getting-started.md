@@ -73,6 +73,52 @@ engine = create_engine("sqlite:///app.db", echo=True)   # or later: engine.echo 
 
 ---
 
+### Connection Pools
+
+PostgreSQL and MySQL engines keep a pool of connections. Size and tune it with `create_engine()`:
+
+```python
+engine = create_engine(
+    "postgresql://app:secret@db/app",
+    pool_size=20,          # at most 20 connections
+    pool_min_size=2,       # keep at least 2 open
+    pool_recycle=1800,     # replace connections after 30 minutes (see below)
+    connect_timeout=5,     # seconds to wait for a new connection
+    connect_args={"server_settings": {"application_name": "api"}},  # anything else for the driver
+)
+```
+
+| Option | PostgreSQL (`asyncpg.create_pool`) | MySQL (`aiomysql.create_pool`) | Default |
+|---|---|---|---|
+| `pool_size` | `max_size` | `maxsize` | 10 |
+| `pool_min_size` | `min_size` | `minsize` | PostgreSQL 10 (at most `pool_size`), MySQL 1 |
+| `pool_recycle` | `max_inactive_connection_lifetime`: closes connections **idle** this long | `pool_recycle`: replaces connections **older** than this; keep it below the server's `wait_timeout` | PostgreSQL 300 s, MySQL never |
+| `connect_timeout` | `timeout` | `connect_timeout` | 60 s |
+| `connect_args` | other keyword arguments, e.g. `ssl`, `command_timeout`, `server_settings` | other keyword arguments, e.g. `ssl`, `charset` | |
+
+- SQLite uses a single connection, so the pool options are accepted and ignored there (the same code can run on SQLite in tests). `connect_args` go to `aiosqlite.connect()`, e.g. `{"timeout": 10}`.
+- Values that come from the URL (host, user, database) or that LunarPhaseORM manages (`autocommit` on MySQL, `isolation_level` on SQLite) cannot be set in `connect_args`.
+
+### Read Replicas
+
+Send reads to replicas and everything else to the primary:
+
+```python
+engine = create_engine(
+    "postgresql://app:secret@primary/app",
+    replicas=["postgresql://app:secret@replica1/app", "postgresql://app:secret@replica2/app"],
+)
+```
+
+- `SELECT` (and `WITH ... SELECT`) statements outside a transaction go to the replicas in turn. `INSERT`, `UPDATE`, `DELETE`, DDL, statements inside `engine.transaction()` and locking reads (`FOR UPDATE`, `FOR SHARE`) go to the primary.
+- **Reading your own writes:** replicas lag behind the primary. After a task has written, its later reads go to the primary (`sticky=True`, the default), so a request that creates a row and reads it back sees it. Every request of an ASGI server runs in its own task, so this holds per request. Pass `sticky=False` to keep sending reads to the replicas.
+- **Forcing the primary:** `with engine.primary():` (or `async with`) sends every statement of the block to the primary. Migrations and `make:migration` always use the primary.
+- **Unreachable replicas:** when a replica cannot be reached, the read is retried on the next replica, or on the primary when none is left. The replica is left out for 30 seconds and a warning is logged on the `lunarphase` logger. Other errors (a bad query, a missing table) are raised as usual.
+- Replicas use the same pool options as the primary. With `echo=True`, their statements are logged as `[replica 1] SELECT ...`.
+- `engine.disconnect()` closes the replicas too.
+
+---
+
 ### Type Hints
 
 LunarPhaseORM ships type hints (a `py.typed` marker), so editors and type checkers (mypy, pyright) understand queries:

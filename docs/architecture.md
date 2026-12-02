@@ -59,6 +59,8 @@ Queries go through `DatabaseEngine.fetch_rows()`. It returns the column names an
 
 `engine.transaction()` pins one connection for the duration of the block (via `contextvars`), so every statement in it runs atomically. A nested `transaction()` opens a savepoint on that connection. INSERT, UPDATE and DELETE statements are built in Python and cached per table, column set and dialect.
 
+An engine created with `replicas=[...]` holds one engine per replica. Its `fetch_all()` / `fetch_rows()` send `SELECT` statements outside transactions to them in turn (unless the task has written, with `sticky=True`), and fall back to the next replica or the primary when one cannot be reached. See [Read Replicas](getting-started.md#read-replicas).
+
 ---
 
 ## The Rust Extension

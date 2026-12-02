@@ -116,6 +116,10 @@ Measured with `benchmarks/orm_benchmark.py`; see [BENCHMARK.md](BENCHMARK.md) fo
   - A failed commit is answered by the app's error handling, so a handler registered for the exception can choose the status. Sanic would otherwise only log errors from response middleware and send the original response.
   - The engine is connected and disconnected with the server, in every worker.
 - `get_or_404(Model, pk)` for FastAPI, Litestar and Sanic.
+- **Connection pool settings:** `create_engine(url, pool_size=, pool_min_size=, pool_recycle=, connect_timeout=, connect_args=)` configure the asyncpg / aiomysql pools; `connect_args` passes any other driver option (also to `aiosqlite.connect()`). SQLite accepts and ignores the pool options.
+- **Read replicas:** `create_engine(url, replicas=[...])` sends `SELECT` statements outside transactions to the replicas in turn, and everything else to the primary.
+  - With `sticky=True` (the default), a task's reads go to the primary once it has written, so a request reads its own writes. `with engine.primary():` forces the primary for a block, and migrations always use it.
+  - A replica that cannot be reached is left out for 30 seconds (with a warning), and the read goes to the next replica or the primary.
 - **Seeders and factories:** `Factory` subclasses build model instances from a `definition(n)` (`make()`, `make_many()`, `create()`, `create_many()`). A definition value that is another factory creates the related row first.
   - `Seeder` subclasses fill the database and run others with `self.call("Name")`.
   - `lunarphase make:seeder Name` creates `seeders/name.py`. `lunarphase db:seed [--class Name]` runs `DatabaseSeeder` (or the named seeder) in one transaction, so a failing seeder leaves nothing behind.

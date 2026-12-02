@@ -73,7 +73,7 @@ May - Jun               Jul - Aug           Sep - Oct           Nov - Dec       
   - [x] `BelongsToMany` (pivot tables) and nested eager loading (`with_relations("posts.comments")`).
   - [x] Savepoints for nested transactions.
 - **Priority 3:**
-  - [ ] Connection pool settings and read replicas.
+  - [x] Connection pool settings and read replicas.
   - [ ] Benchmark suite against other ORMs in CI; deprecate the unused Rust classes (`StateTracker`, `QueryCompiler`, `BatchAggregator`).
 
 ---
