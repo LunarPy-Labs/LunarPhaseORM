@@ -116,6 +116,10 @@ Measured with `benchmarks/orm_benchmark.py`; see [BENCHMARK.md](BENCHMARK.md) fo
   - A failed commit is answered by the app's error handling, so a handler registered for the exception can choose the status. Sanic would otherwise only log errors from response middleware and send the original response.
   - The engine is connected and disconnected with the server, in every worker.
 - `get_or_404(Model, pk)` for FastAPI, Litestar and Sanic.
+- **Seeders and factories:** `Factory` subclasses build model instances from a `definition(n)` (`make()`, `make_many()`, `create()`, `create_many()`). A definition value that is another factory creates the related row first.
+  - `Seeder` subclasses fill the database and run others with `self.call("Name")`.
+  - `lunarphase make:seeder Name` creates `seeders/name.py`. `lunarphase db:seed [--class Name]` runs `DatabaseSeeder` (or the named seeder) in one transaction, so a failing seeder leaves nothing behind.
+  - `migrate`, `refresh` and `fresh` take `--seed` / `--seeder Name`. `seed` is an alias of `db:seed`; `--seeders-dir` / `LUNARPHASE_SEEDERS_DIR` set the directory.
 - **Many-to-many relations:** `BelongsToMany(Target, through=PivotModel)` (or `through="table"`), for example `Post.tags` and `Tag.posts`.
   - `await post.tags` loads the related rows with one `JOIN` through the pivot table. Sibling loading, concurrent access batching and `with_relations("tags")` work as for the other relations, and rows that several owners share are one instance.
   - `post.tags.attach(*targets, **pivot_values)`, `detach(*targets)` and `sync(targets)` change the pivot rows. They accept instances or keys, skip existing links, fill the pivot model's defaults and clear the cached relation.

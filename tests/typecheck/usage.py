@@ -11,6 +11,7 @@ from lunarphase import (
     CompoundQuery,
     Count,
     DatabaseEngine,
+    Factory,
     ForeignKeyField,
     IntegerField,
     Model,
@@ -30,6 +31,13 @@ class Post(Model):
     author_id = ForeignKeyField(Author, on_delete="CASCADE")
     title = StringField()
     views = IntegerField(default=0)
+
+
+class AuthorFactory(Factory[Author]):
+    model = Author
+
+    def definition(self, n: int) -> Dict[str, Any]:
+        return {"name": f"Author {n}"}
 
 
 class Comment(SoftDeletes):
@@ -67,6 +75,10 @@ async def usage() -> None:
     assert_type(comment.trashed, bool)
     assert_type(await comment.restore(), bool)
     assert_type(await Comment.where(id=1).force_delete(), int)
+
+    assert_type(AuthorFactory.make(), Author)
+    assert_type(await AuthorFactory.create(name="Ada"), Author)
+    assert_type(await AuthorFactory.create_many(3), List[Author])
 
     async with engine.transaction(savepoint=False):
         pass

@@ -1,6 +1,6 @@
 # Migrations & CLI Reference Tutorial
 
-This document covers automated database schema diffing (`SchemaDiffEngine`), migration file generation, and CLI terminal commands.
+This document covers automated database schema diffing (`SchemaDiffEngine`), migration file generation, seeders and factories, and CLI terminal commands.
 
 ---
 
@@ -19,8 +19,12 @@ The `lunarphase` CLI manages database schema migrations, status inspections, and
 | `lunarphase reset` | Rolls back every migration | `lunarphase reset` |
 | `lunarphase refresh` | `reset` (or `rollback --step N`), then `migrate` | `lunarphase refresh --step 1` |
 | `lunarphase fresh` | Drops **every table** in the database, then `migrate` | `lunarphase fresh --force` |
+| `lunarphase make:seeder <Name>` | Creates a seeder file in `seeders/` | `lunarphase make:seeder UserSeeder` |
+| `lunarphase db:seed` | Runs `DatabaseSeeder` (`--class Name`: another seeder) in one transaction | `lunarphase db:seed --class UserSeeder` |
 
-The Laravel names are accepted as aliases: `migrate:rollback`, `migrate:reset`, `migrate:refresh`, `migrate:fresh` and `migrate:status`.
+`migrate`, `refresh` and `fresh` take `--seed` to run `DatabaseSeeder` afterwards, or `--seeder Name` for another one.
+
+The Laravel names are accepted as aliases: `migrate:rollback`, `migrate:reset`, `migrate:refresh`, `migrate:fresh`, `migrate:status`, and `seed` for `db:seed`.
 
 ### Configuration
 
@@ -31,6 +35,7 @@ Every command needs to know which database to use; `make:migration` also needs t
 | `--database-url`, `-d` | `LUNARPHASE_DATABASE_URL` | Database URL, e.g. `sqlite:///app.db`, `postgresql://user:pass@host/db`, `mysql://user:pass@host/db` |
 | `--models`, `-m` (repeatable) | `LUNARPHASE_MODELS` (comma-separated) | Importable module(s) that define your models, e.g. `myapp.models` |
 | `--migrations-dir` | `LUNARPHASE_MIGRATIONS_DIR` | Where migration files live (default: `migrations`) |
+| `--seeders-dir` | `LUNARPHASE_SEEDERS_DIR` | Where seeders live (default: `seeders`) |
 
 ```bash
 lunarphase make:migration "create_users_table" --models myapp.models --database-url sqlite:///app.db
@@ -242,3 +247,76 @@ SQLite can only add or drop columns, so other changes (a changed type, nullabili
 - Tables used by triggers or views are not rebuilt. A `MigrationWarning` says what was left out.
 - `MigrationDiff.generate_diff()` wraps such statements in `PRAGMA foreign_keys = OFF / ON`. That only works when they run one by one outside a transaction, so prefer `lunarphase migrate`.
 
+---
+
+## 6. Seeders and Factories
+
+**Factories** build model instances with demo or test data; **seeders** fill a database with them, like Laravel's.
+
+### Factories
+
+Subclass `Factory` for a model and return field values from `definition()`. `n` counts 1, 2, 3, ... per model, which keeps unique values unique:
+
+```python
+from lunarphase import Factory
+
+class AuthorFactory(Factory[Author]):
+    model = Author
+
+    def definition(self, n: int) -> dict:
+        return {"name": f"Author {n}", "email": f"author{n}@example.com"}
+
+class PostFactory(Factory[Post]):
+    model = Post
+
+    def definition(self, n: int) -> dict:
+        return {"title": f"Post {n}", "author_id": AuthorFactory}  # creates an author
+
+author = await AuthorFactory.create()                 # saved
+author = await AuthorFactory.create(name="Ada")       # arguments override the definition
+posts = await PostFactory.create_many(10)             # 10 posts with 10 new authors, one transaction
+posts = await PostFactory.create_many(3, author_id=author.id)  # all by Ada
+draft = AuthorFactory.make()                          # not saved; make_many(n) for several
+```
+
+- A definition value that is another factory (class or instance) makes `create()` create that row first and store its primary key. `make()` saves nothing, so such fields must be passed to it.
+- `create()` uses `Model.create()`, so model hooks run. `create_many()` inserts in one transaction.
+- A variant ("state") is a subclass: `class AdminFactory(AuthorFactory)` whose `definition()` returns `{**super().definition(n), "role": "admin"}`. Factories of one model share its sequence numbers.
+- `AuthorFactory.reset_sequence()` starts the numbers at 1 again, for example between tests.
+- For realistic data, use a library such as [Faker](https://faker.readthedocs.io/) inside `definition()` (`pip install faker`).
+
+### Seeders
+
+```bash
+lunarphase make:seeder DatabaseSeeder   # seeders/database_seeder.py: the seeder db:seed runs
+lunarphase make:seeder UserSeeder       # seeders/user_seeder.py
+```
+
+```python
+# seeders/user_seeder.py
+from lunarphase import Seeder
+from myapp.factories import AuthorFactory, PostFactory
+
+class UserSeeder(Seeder):
+    async def run(self) -> None:
+        ada = await AuthorFactory.create(name="Ada")
+        await PostFactory.create_many(5, author_id=ada.id)
+
+# seeders/database_seeder.py
+from lunarphase import Seeder
+
+class DatabaseSeeder(Seeder):
+    async def run(self) -> None:
+        await self.call("UserSeeder", "TagSeeder")  # in this order; classes work too
+```
+
+```bash
+lunarphase db:seed                       # runs DatabaseSeeder
+lunarphase db:seed --class UserSeeder    # runs one seeder
+lunarphase fresh --force --seed          # drop every table, migrate, seed
+```
+
+- `db:seed` imports every file in the seeders directory and finds seeders by class name. The directory's parent and the current directory are put on `sys.path`, so seeders import your models as usual.
+- **Seeding is one transaction:** if a seeder raises, everything the run wrote is rolled back and the command exits with status `1`.
+- Every seeder prints `Seeding: Name` and `Seeded: Name (12 ms)`.
+- In code (for example in tests), run a seeder with `await UserSeeder().run()`.

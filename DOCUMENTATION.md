@@ -249,7 +249,23 @@ To load relations up front for multiple items (one query per relation; later `aw
 authors = await Author.where(Author.id > 0).with_relations("posts").all()
 for author in authors:
     posts = await author.posts  # no query
+
+# Nested: one query per relation and level
+authors = await Author.with_relations("posts.comments.author", "posts.tags").all()
 ```
+
+### Many-to-Many (`BelongsToMany`)
+
+```python
+class Post(Model):
+    tags = BelongsToMany(lambda: Tag, through=lambda: PostTag)  # PostTag: the pivot model
+
+tags = await post.tags
+await post.tags.attach(python, sql)
+await post.tags.sync([python, rust])
+```
+
+See [Relations & Auto-Batching](docs/relations-and-batching.md#many-to-many-belongstomany).
 
 ---
 
@@ -271,6 +287,8 @@ async with uow.begin() as session:
     session.register_new(user2)
     # If any error occurs inside block, transaction is automatically rolled back!
 ```
+
+A nested `engine.transaction()` is a savepoint: if it raises, only its own changes are rolled back. Model hooks (`before_save`, `after_create`, ...) and soft deletes (`SoftDeletes`) are described in [Models & Fields](docs/models-and-fields.md#lifecycle-hooks).
 
 In web applications, the FastAPI, Starlette, Litestar and Sanic integrations open one `UnitOfWork` per request and commit it before the response is sent. See [Web Frameworks](docs/web-frameworks.md).
 
@@ -303,9 +321,13 @@ lunarphase rollback               # also: rollback --step 2, rollback --batch 3
 lunarphase reset
 lunarphase refresh                # also: refresh --step 1
 lunarphase fresh                  # asks for confirmation; --force in scripts
+
+# Seeders (seeders/ directory) and model factories
+lunarphase make:seeder DatabaseSeeder
+lunarphase db:seed                # also: --class UserSeeder; fresh --force --seed
 ```
 
-Laravel-style names work too: `migrate:rollback`, `migrate:reset`, `migrate:refresh`, `migrate:fresh`, `migrate:status`.
+Laravel-style names work too: `migrate:rollback`, `migrate:reset`, `migrate:refresh`, `migrate:fresh`, `migrate:status`, `seed`. See [Seeders and Factories](docs/migrations-cli.md#6-seeders-and-factories).
 
 ### Reversible Migration File Structure
 

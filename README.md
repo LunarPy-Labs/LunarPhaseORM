@@ -26,12 +26,13 @@
   - Field values are plain attributes: reading one takes about 0.03 µs, and an instance uses about 233 bytes.
   - Each model gets a generated hydrator that reads driver rows directly.
   - Each SQLite statement takes a single worker-thread round trip.
-- ⚡ **Zero N+1 in Loops**: Accessing a relation on one instance from a query result loads it for every instance in that result with a single `WHERE ... IN (...)` query ("sibling loading"). A plain `for author in authors: await author.posts` therefore runs 2 queries, not N+1. Concurrent access (`asyncio.gather`) is coalesced the same way, and `with_relations()` eager-loads up front.
+- ⚡ **Zero N+1 in Loops**: Accessing a relation on one instance from a query result loads it for every instance in that result with a single `WHERE ... IN (...)` query ("sibling loading"). A plain `for author in authors: await author.posts` therefore runs 2 queries, not N+1. Concurrent access (`asyncio.gather`) is coalesced the same way, and `with_relations("posts.comments")` eager-loads up front, nested relations included. Many-to-many relations (`BelongsToMany`) go through a pivot table, with `attach()` / `detach()` / `sync()`.
 - 🎯 **Precise Dirty Tracking**: `await user.save()` compares the attributes with a snapshot taken at load/save time, so the `UPDATE` covers only modified columns. In-place changes such as `user.tags.append(...)` are detected too, and when nothing changed no SQL runs at all.
 - 🛡️ **Type-Safe Query Builder**: Fluent API with native Python operator overloading (`User.age > 18`) producing AST query nodes cleanly.
-- 🔄 **Unit of Work & Session Transactions**: Guarantees object identity via `IdentityMap` and provides atomic transaction blocks (`async with session.begin()`) with automatic rollback on failure.
+- 🔄 **Unit of Work & Session Transactions**: Guarantees object identity via `IdentityMap` and provides atomic transaction blocks (`async with session.begin()`) with automatic rollback on failure. Nested `engine.transaction()` blocks are savepoints.
+- 🪝 **Model Hooks & Soft Deletes**: `before_save`, `after_create`, `before_delete`, ... as plain or `async` methods, and `SoftDeletes` models whose deleted rows stay in the table but out of every query.
 - 🌐 **Web Framework Integration**: FastAPI, Starlette, Litestar and Sanic. Each request gets its own Unit of Work, committed before the response is sent, and `Model.to_pydantic()` generates request/response schemas. See [Web Frameworks](docs/web-frameworks.md).
-- 🛠 **CLI Auto-Migration System**: Automated database schema diffing and reversible DDL script generation (`lunarphase make:migration`, `migrate`, `rollback`, `reset`, `refresh`, `fresh`, `status`, with Laravel-style batches), including `FOREIGN KEY` constraints with `ON DELETE CASCADE` / `SET NULL` / `RESTRICT` from `ForeignKeyField`.
+- 🛠 **CLI Auto-Migration System**: Automated database schema diffing and reversible DDL script generation (`lunarphase make:migration`, `migrate`, `rollback`, `reset`, `refresh`, `fresh`, `status`, with Laravel-style batches), including `FOREIGN KEY` constraints with `ON DELETE CASCADE` / `SET NULL` / `RESTRICT` from `ForeignKeyField`, indexes and changed columns. Seeders and model factories fill the database (`make:seeder`, `db:seed`).
 
 ---
 
@@ -168,9 +169,13 @@ lunarphase rollback               # also: rollback --step 2, rollback --batch 3
 lunarphase reset
 lunarphase refresh                # also: refresh --step 1
 lunarphase fresh                  # asks for confirmation; --force in scripts
+
+# Seeders in seeders/; db:seed runs DatabaseSeeder in one transaction
+lunarphase make:seeder DatabaseSeeder
+lunarphase db:seed                # also: --class UserSeeder; fresh --force --seed
 ```
 
-Laravel-style names work too: `migrate:rollback`, `migrate:reset`, `migrate:refresh`, `migrate:fresh`, `migrate:status`.
+Laravel-style names work too: `migrate:rollback`, `migrate:reset`, `migrate:refresh`, `migrate:fresh`, `migrate:status`, `seed`.
 
 ---
 
@@ -182,7 +187,7 @@ LunarPhaseORM is developed in structured milestone phases. Core phases 1 through
 - 🔷 **Phase 6 (Sep - Oct 2026)**: Native Rust PostgreSQL/MySQL drivers (`sqlx`) & Connection Pool engine.
 - ✅ **Phase 7 (done, to be released as v0.3.0)**: Advanced query constructs (`OR` / `NOT`, `GROUP BY`, `HAVING`, set operations, CTEs) & JSON path query operators.
 - ✅ **Phase 8 (done, release pending)**: Framework integrations: request-scoped Unit of Work for FastAPI, Starlette, Litestar and Sanic, plus Pydantic v2 schemas.
-- 🚧 **Phase 9 (v1.0.0)**: Production readiness: indexes and unique constraints, migrations that detect changed columns, SQL logging and type hints first; then seeders, model hooks, many-to-many relations and savepoints.
+- 🚧 **Phase 9 (v1.0.0)**: Production readiness. Done: indexes and unique constraints, migrations that detect changed columns, SQL logging, type hints, seeders and factories, model hooks and soft deletes, many-to-many relations, nested eager loading and savepoints. Next: connection pool settings and read replicas.
 
 For full timeline details, research disclaimers, and milestone tracking, see [ROADMAP.md](ROADMAP.md).
 

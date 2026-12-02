@@ -26,6 +26,7 @@ from lunarphase.db.engine import (
 from lunarphase.query.builder import QueryBuilder, CompoundQuery, CTE
 from lunarphase.query.batcher import DeferredAutoBatcher
 from lunarphase.migrations.runner import MigrationRunner
+from lunarphase.seeding import Factory, Seeder
 
 __version__ = "0.2.0"
 __all__ = [
@@ -69,4 +70,6 @@ __all__ = [
     "CTE",
     "DeferredAutoBatcher",
     "MigrationRunner",
+    "Factory",
+    "Seeder",
 ]

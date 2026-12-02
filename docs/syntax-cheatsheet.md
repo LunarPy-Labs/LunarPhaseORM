@@ -46,6 +46,10 @@ from lunarphase import (
     
     # CLI & Migration Runner
     MigrationRunner,
+
+    # Seeders & factories
+    Seeder,
+    Factory,
 )
 ```
 
@@ -358,6 +362,25 @@ lunarphase rollback               # also: rollback --step 2, rollback --batch 3
 lunarphase reset
 lunarphase refresh                # also: refresh --step 1
 lunarphase fresh                  # asks for confirmation; --force in scripts
+
+# Seeders (seeders/ directory) and seeding after migrating
+lunarphase make:seeder DatabaseSeeder
+lunarphase db:seed                # also: db:seed --class UserSeeder
+lunarphase fresh --force --seed   # also on migrate / refresh; --seeder Name
 ```
 
-Laravel-style names work too: `migrate:rollback`, `migrate:reset`, `migrate:refresh`, `migrate:fresh`, `migrate:status`.
+```python
+# Factories and seeders
+class AuthorFactory(Factory[Author]):
+    model = Author
+    def definition(self, n):
+        return {"name": f"Author {n}"}
+
+await AuthorFactory.create(name="Ada")        # also create_many(10), make(), make_many(3)
+
+class DatabaseSeeder(Seeder):
+    async def run(self):
+        await self.call("UserSeeder", "PostSeeder")
+```
+
+Laravel-style names work too: `migrate:rollback`, `migrate:reset`, `migrate:refresh`, `migrate:fresh`, `migrate:status`, `seed`.
