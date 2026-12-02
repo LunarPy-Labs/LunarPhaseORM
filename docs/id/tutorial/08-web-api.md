@@ -81,6 +81,8 @@ Relasi seperti `author` dan `tags` bukan field, jadi tidak ikut.
 --8<-- "docs_src/tutorial/blog/main.py:app"
 ```
 
+Engine membaca URL database dari environment variable yang sama dengan yang dipakai perintah `lunarphase`, yaitu `LUNARPHASE_DATABASE_URL`, dan memakai `blog.db` kalau variabel itu tidak ada. Dengan begitu satu pengaturan mengarahkan API dan perintahnya ke database yang sama; bab 9 dan 10 memanfaatkannya.
+
 `setup(app, engine)` menghubungkan LunarPhaseORM dengan FastAPI:
 
 - membuka koneksi database saat server mulai dan menutupnya saat server berhenti;
@@ -285,4 +287,4 @@ respons dikirim ◀── hanya setelah commit berhasil
 
 **Ringkasan:** kamu membangun aplikasi FastAPI dengan schema dari modelmu, membaca baris dengan `get_or_404()`, membuat dan memvalidasi baris baru, mengubah baris tanpa memanggil `save()` berkat Unit of Work per request, menghapus baris dengan `register_deleted()`, dan mencoba semuanya dari browser.
 
-**Berikutnya:** tutorial ini sementara berakhir di sini; bab tentang testing dan persiapan production sedang ditulis. Lanjutkan dengan panduan (dalam bahasa Inggris): [Web Frameworks](../web-frameworks.md) (Litestar, Sanic, Starlette, konfigurasi), [Query Builder](../query-builder.md), dan [Migrations & CLI](../migrations-cli.md).
+**Berikutnya:** [9. Testing dan data contoh](09-testing.md), tempat API mendapat test otomatis. Untuk Litestar, Sanic, Starlette, dan opsi lainnya, lihat [Web Frameworks](../web-frameworks.md) (dalam bahasa Inggris).

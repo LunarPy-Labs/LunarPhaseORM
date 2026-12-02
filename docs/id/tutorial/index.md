@@ -32,8 +32,10 @@ Kode programnya sengaja ditulis dalam bahasa Inggris (nama variabel, data contoh
 | [6. Mengubah model](06-changing-models.md) | Menambah kolom dan tabel, tag many-to-many, dan membatalkan migrasi |
 | [7. Transaksi](07-transactions.md) | Membuat beberapa perubahan berhasil atau gagal bersama-sama, dan membiarkan Unit of Work menyimpan untukmu |
 | [8. API web dengan FastAPI](08-web-api.md) | Membangun dan mencoba API kecil di atas semua yang sudah dipelajari |
+| [9. Testing dan data contoh](09-testing.md) | Factory, seeder, dan test otomatis untuk API dengan pytest |
+| [10. Menuju production](10-production.md) | PostgreSQL atau MySQL, konfigurasi, deploy, connection pool, dan checklist |
 
-Bab tentang testing dan persiapan production sedang ditulis. Sementara itu, topik-topik tersebut sudah dibahas di [panduan dan referensi](../getting-started.md) (dalam bahasa Inggris).
+Setelah tutorial, [Cara kerjanya](../concepts/how-it-works.md) menjelaskan apa yang terjadi di dalam LunarPhaseORM, dan [Glosarium](../concepts/glossary.md) berisi semua istilahnya.
 
 !!! tip "Sudah pernah memakai ORM?"
 

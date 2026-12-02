@@ -59,6 +59,11 @@ plugins:
             6. Changing your models: 6. Mengubah model
             7. Transactions: 7. Transaksi
             8. A web API with FastAPI: 8. API web dengan FastAPI
+            9. Testing and sample data: 9. Testing dan data contoh
+            10. Going to production: 10. Menuju production
+            Concepts: Konsep
+            How it works: Cara kerjanya
+            Glossary: Glosarium
             Guides and reference: Panduan dan referensi
 
 markdown_extensions:
@@ -84,9 +89,15 @@ markdown_extensions:
       # (tests/test_docs_examples.py), so the docs cannot drift from the code.
       base_path: ["."]
       check_paths: true
-  - pymdownx.superfences
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
   - pymdownx.tabbed:
       alternate_style: true
+  - pymdownx.tasklist:
+      custom_checkbox: true
 
 nav:
   - Home: index.md
@@ -100,6 +111,11 @@ nav:
       - 6. Changing your models: tutorial/06-changing-models.md
       - 7. Transactions: tutorial/07-transactions.md
       - 8. A web API with FastAPI: tutorial/08-web-api.md
+      - 9. Testing and sample data: tutorial/09-testing.md
+      - 10. Going to production: tutorial/10-production.md
+  - Concepts:
+      - How it works: concepts/how-it-works.md
+      - Glossary: concepts/glossary.md
   - Guides and reference:
       - Getting Started: getting-started.md
       - Syntax Cheat Sheet: syntax-cheatsheet.md

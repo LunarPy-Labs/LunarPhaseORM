@@ -1,3 +1,4 @@
+import os
 from typing import List
 
 from fastapi import FastAPI
@@ -14,7 +15,7 @@ PostPatch = Post.to_pydantic("update")   # what a client sends to change a post
 # --8<-- [end:schemas]
 
 # --8<-- [start:app]
-engine = create_engine("sqlite:///blog.db")
+engine = create_engine(os.environ.get("LUNARPHASE_DATABASE_URL", "sqlite:///blog.db"))
 app = FastAPI(title="Blog API")
 setup(app, engine)
 # --8<-- [end:app]

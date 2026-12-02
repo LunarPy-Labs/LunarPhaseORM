@@ -30,8 +30,10 @@ Every program and every output in this tutorial is run automatically by the proj
 | [6. Changing your models](06-changing-models.md) | Add columns and tables, many-to-many tags, and undo a migration |
 | [7. Transactions](07-transactions.md) | Make several changes succeed or fail together, and let a Unit of Work save for you |
 | [8. A web API with FastAPI](08-web-api.md) | Build and try a small API on top of everything above |
+| [9. Testing and sample data](09-testing.md) | Factories, seeders, and automated tests of the API with pytest |
+| [10. Going to production](10-production.md) | PostgreSQL or MySQL, configuration, deployments, the connection pool, and a checklist |
 
-Chapters on testing and on going to production are being written. Until then, the [guides and reference](../getting-started.md) cover these topics.
+After the tutorial, [How it works](../concepts/how-it-works.md) explains what happens inside LunarPhaseORM, and the [Glossary](../concepts/glossary.md) lists every term.
 
 !!! tip "Already know an ORM?"
 

@@ -2,7 +2,8 @@
 
 The tutorial pages include files from docs_src/tutorial/ with pymdownx
 snippets: the scripts the reader writes (blog/), the version of models.py
-each chapter uses (models/), and what the commands print (output/). These
+each chapter uses (models/), the seeder and the test files of chapter 9
+(seeders/, tests_project/), and what the commands print (output/). These
 tests follow the tutorial step by step in a fresh project directory and
 compare every printed line with the files in output/, so the docs fail CI
 when the library changes what they show.
@@ -38,7 +39,8 @@ def normalise(text):
     for name, stamp in TIMESTAMPS.items():
         text = re.sub(rf"\b\d{{10}}_{name}\b", f"{stamp}_{name}", text)
         text = re.sub(rf"({stamp}_{name}\.py \(batch \d+, applied: )[^)]*\)", rf"\g<1>{APPLIED_AT[name]})", text)
-    return text
+    text = re.sub(r"\(\d+ ms\)", "(4 ms)", text)  # seeder durations
+    return re.sub(r" in \d+\.\d+s\b", " in 0.11s", text)  # pytest durations
 
 
 class Project:
@@ -126,6 +128,15 @@ def test_tutorial(tmp_path):
     project.lunarphase("fresh", "--force")
     expect("transactions.txt", project.python("transactions.py"))
 
+    # 9. Factories and seeders (the tests of chapter 9 run in test_tutorial_web_api)
+    expect("make-seeder.txt", project.lunarphase("make:seeder", "DatabaseSeeder"))
+    expect("seeder-template.py.txt", (project.path / "seeders" / "database_seeder.py").read_text())
+    shutil.copy(TUTORIAL / "seeders" / "database_seeder.py", project.path / "seeders")
+    expect("db-seed.txt", project.lunarphase("db:seed"))
+    expect("fresh-seed.txt", project.lunarphase("fresh", "--force", "--seed"))
+    project.lunarphase("fresh", "--force")
+    expect("factories-demo.txt", project.python("factories_demo.py"))
+
 
 def test_tutorial_web_api(tmp_path):
     """Chapter 8. Runs where the web extras are installed (the CI integrations job)."""
@@ -138,3 +149,7 @@ def test_tutorial_web_api(tmp_path):
     project.lunarphase("migrate")
     expect("sample-data.txt", project.python("sample_data.py"))
     expect("api-calls.txt", project.python("api_calls.py"))
+
+    # 9. Testing the API with pytest, against its own database
+    shutil.copytree(TUTORIAL / "tests_project", project.path, dirs_exist_ok=True)
+    expect("pytest.txt", project.run(sys.executable, "-m", "pytest", "-q"))

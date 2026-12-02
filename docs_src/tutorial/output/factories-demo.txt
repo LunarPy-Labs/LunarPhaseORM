@@ -1,0 +1,7 @@
+make(): Author 1 author1@example.com - id: None
+create(): Author 2 author2@example.com - id: 1
+create(name=...): Ada Lovelace author3@example.com - id: 2
+Post 1 by author 3
+Post 2 by author 4
+Post 3 by author 5
+Ada's posts: ['Post 4', 'Post 5']

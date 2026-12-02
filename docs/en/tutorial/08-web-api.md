@@ -81,6 +81,8 @@ Relations such as `author` and `tags` are not fields, so they are not included.
 --8<-- "docs_src/tutorial/blog/main.py:app"
 ```
 
+The engine reads the database URL from the same environment variable the `lunarphase` command uses, `LUNARPHASE_DATABASE_URL`, and falls back to `blog.db`. One setting then points both the API and the command at the same database; chapters 9 and 10 rely on that.
+
 `setup(app, engine)` connects LunarPhaseORM to FastAPI:
 
 - it opens the database connection when the server starts and closes it when the server stops;
@@ -285,4 +287,4 @@ response sent   ◀── only after the commit succeeded
 
 **Summary:** you built a FastAPI application whose schemas come from your model, read rows with `get_or_404()`, created and validated new ones, changed rows without calling `save()` thanks to the per-request Unit of Work, deleted rows with `register_deleted()`, and tried everything from the browser.
 
-**Next:** this is the end of the tutorial for now; chapters on testing and on going to production are being written. Continue with the guides: [Web Frameworks](../web-frameworks.md) (Litestar, Sanic, Starlette, configuration), [Query Builder](../query-builder.md) and [Migrations & CLI](../migrations-cli.md).
+**Next:** [9. Testing and sample data](09-testing.md), where the API gets automated tests. For Litestar, Sanic, Starlette and more options, see [Web Frameworks](../web-frameworks.md).
