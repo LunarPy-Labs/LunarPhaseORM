@@ -1,5 +1,5 @@
-site_name: LunarPhaseORM Documentation
-site_description: Technical manual and documentation for LunarPhaseORM Python & Rust hybrid ORM.
+site_name: LunarPhaseORM
+site_description: Learn and use LunarPhaseORM, an async ORM for Python with SQLite, PostgreSQL and MySQL.
 site_author: LunarPy-Labs
 
 repo_name: LunarPy-Labs/LunarPhaseORM
@@ -8,37 +8,97 @@ repo_url: https://github.com/LunarPy-Labs/LunarPhaseORM
 theme:
   name: material
   palette:
-    - scheme: slate
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
       primary: indigo
       accent: cyan
-    - scheme: default
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
       primary: indigo
       accent: cyan
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
   features:
+    - navigation.tabs
     - navigation.sections
-    - navigation.expand
     - navigation.top
-    - code.copy
+    - navigation.footer
+    - navigation.indexes
+    - content.code.copy
+    - content.tabs.link
+    - search.highlight
+
+plugins:
+  - search
+  - i18n:
+      docs_structure: folder
+      fallback_to_default: true
+      languages:
+        - locale: en
+          name: English
+          default: true
+          build: true
+        - locale: id
+          name: Bahasa Indonesia
+          build: true
+          site_description: Belajar dan memakai LunarPhaseORM, ORM async untuk Python dengan SQLite, PostgreSQL dan MySQL.
+          theme:
+            language: id
+          nav_translations:
+            Home: Beranda
+            Tutorial: Tutorial
+            1. Your first program: 1. Program pertamamu
+            2. Models and migrations: 2. Model dan migrasi
+            3. Create, read, update, delete: 3. Membuat, membaca, mengubah, menghapus
+            4. Finding data: 4. Mencari data
+            Guides and reference: Panduan dan referensi
 
 markdown_extensions:
+  - abbr
+  - admonition
+  - attr_list
+  - def_list
+  - footnotes
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
   - pymdownx.highlight:
       anchor_linenums: true
   - pymdownx.inlinehilite
-  - pymdownx.snippets
+  - pymdownx.snippets:
+      # Code in the tutorial comes from docs_src/, which the test suite runs
+      # (tests/test_docs_examples.py), so the docs cannot drift from the code.
+      base_path: ["."]
+      check_paths: true
   - pymdownx.superfences
-  - tables
-  - footnotes
-  - admonition
+  - pymdownx.tabbed:
+      alternate_style: true
 
 nav:
-  - Overview: index.md
-  - Getting Started: getting-started.md
-  - Syntax Cheat Sheet: syntax-cheatsheet.md
-  - Core Architecture: architecture.md
-  - Models & Fields: models-and-fields.md
-  - Query Builder: query-builder.md
-  - Database Differences: database-differences.md
-  - Relations & Auto-Batching: relations-and-batching.md
-  - Unit of Work & Transactions: unit-of-work.md
-  - Web Frameworks: web-frameworks.md
-  - Migrations & CLI: migrations-cli.md
+  - Home: index.md
+  - Tutorial:
+      - tutorial/index.md
+      - 1. Your first program: tutorial/01-first-program.md
+      - 2. Models and migrations: tutorial/02-models-and-migrations.md
+      - 3. Create, read, update, delete: tutorial/03-crud.md
+      - 4. Finding data: tutorial/04-finding-data.md
+  - Guides and reference:
+      - Getting Started: getting-started.md
+      - Syntax Cheat Sheet: syntax-cheatsheet.md
+      - Models & Fields: models-and-fields.md
+      - Query Builder: query-builder.md
+      - Database Differences: database-differences.md
+      - Relations & Auto-Batching: relations-and-batching.md
+      - Unit of Work & Transactions: unit-of-work.md
+      - Web Frameworks: web-frameworks.md
+      - Migrations & CLI: migrations-cli.md
+      - Core Architecture: architecture.md

@@ -1,0 +1,2 @@
+Applying migration: 1796199783_create_blog_tables.py
+Successfully applied: 1796199783_create_blog_tables.py (batch 1)

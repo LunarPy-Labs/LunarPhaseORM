@@ -1,52 +1,107 @@
-# Technical Manual — LunarPhaseORM
+# LunarPhaseORM
 
-LunarPhaseORM is an async-first Object-Relational Mapping (ORM) framework for Python 3.9+ accelerated by a native C-extension compiled from Rust (`_lunarphase_rs`).
+**LunarPhaseORM lets your Python program store and find data in SQLite, PostgreSQL and MySQL by working with Python classes and objects, without writing SQL by hand.**
 
-The framework combines an Active Record interface (`model.save()`, `Model.create()`) with a Data Mapper architecture utilizing a Unit of Work transaction engine, an Identity Map, and an event-loop micro-task queue for relationship batching.
+It is *async*: every database call is `await`ed, so it fits modern Python web frameworks such as FastAPI, Litestar and Sanic.
+
+!!! question "What is an ORM?"
+
+    A database keeps data in **tables** made of rows and columns, and you normally talk to it in **SQL**, a separate language. An **ORM** (Object-Relational Mapper) translates for you: a table becomes a Python **class**, a row becomes an **object**, and reading or saving an object becomes the right SQL statement.
 
 ---
 
-## Technical Overview
+## A first look
 
-```
-+-------------------------------------------------------------------+
-|                        Python Application                         |
-|  - Async Engine Driver (aiosqlite / asyncpg / aiomysql)           |
-|  - Model Classes (ModelBase Metaclass & Field Descriptors)        |
-|  - Identity Map & UnitOfWork Transaction Management               |
-|  - DeferredAutoBatcher Micro-Task Loop Scheduler                  |
-+-------------------------------------------------------------------+
-                                 │
-           PyO3 / C-API FFI Boundary (abi3-py39)
-                                 │
-                                 ▼
-+-------------------------------------------------------------------+
-|               Native Rust Extension (_lunarphase_rs)              |
-|  - SchemaDiffEngine (Model vs Database DDL Comparison)            |
-|  - StateTracker / QueryCompiler / BatchAggregator (deprecated,    |
-|    unused by the ORM; removed in 1.0.0)                           |
-+-------------------------------------------------------------------+
+Describe your tables as classes:
+
+```python title="models.py"
+--8<-- "docs_src/tutorial/blog/models.py"
 ```
 
+Then work with them in Python:
+
+```python
+--8<-- "docs_src/tutorial/blog/finding_data.py:and"
+```
+
+```text title="Output"
+--8<-- "docs_src/tutorial/output/finding-data.txt:3:3"
+```
+
+LunarPhaseORM turned these lines into two `SELECT` statements and the results back into `Author` and `Post` objects. The [tutorial](tutorial/index.md) builds this example from an empty folder.
+
 ---
 
-## Architectural Objectives
+## Why LunarPhaseORM?
 
-1. **Memory & CPU Efficiency**: Field values are plain instance attributes, with a compact tuple snapshot for dirty tracking (~233 bytes per instance). Hydrators are generated per model and read driver rows directly.
-2. **N+1 Query Resolution**: Relationship queries are deferred and batched into single `WHERE id IN (...)` operations via `asyncio.get_running_loop().call_soon()`.
-3. **Selective Field Updates**: Dirty attribute tracking ensures SQL `UPDATE` statements format only fields modified since the last snapshot hydration.
-4. **C-API Compatibility**: Rust modules are compiled using standard `PyO3` bindings under Python C-API ABI3 specifications (`cp39-abi3`), enabling binary wheel execution across CPython 3.9 through 3.14+.
+- **Easy to read.** `await Author.create(...)`, `await post.save()`, `Post.where(Post.published == True)`. If you know Laravel's Eloquent or Django's ORM, you will feel at home.
+- **No accidental "N+1" queries.** Looping over a list of authors and reading each author's posts runs *one* extra query, not one per author. ([How?](relations-and-batching.md))
+- **The same result on every database.** Where SQLite, PostgreSQL and MySQL disagree (letter case, the order of empty values), there is an option that gives one answer everywhere. ([Details](database-differences.md))
+- **Migrations written for you.** Change a model, run `lunarphase make:migration`, and the SQL that updates your tables is generated. The commands (`migrate`, `rollback`, `fresh`, `db:seed`) are named like Laravel's.
+- **Ready for web apps.** FastAPI, Litestar, Sanic and Starlette integrations give every request its own transaction. ([Web Frameworks](web-frameworks.md))
+- **Tested and measured.** The test suite runs on SQLite, PostgreSQL and MySQL, and a benchmark against SQLAlchemy and Tortoise ORM runs on every change ([BENCHMARK.md](https://github.com/LunarPy-Labs/LunarPhaseORM/blob/main/BENCHMARK.md)).
 
 ---
 
-## Module Breakdown
+## Where to start
 
-| Module Path | Primary Responsibility | Core Classes / Types |
+<div class="grid cards" markdown>
+
+-   :material-school:{ .lg .middle } **New to databases or ORMs**
+
+    ---
+
+    Follow the tutorial from the first chapter. It explains every idea in plain words and shows the real output of every step.
+
+    [:octicons-arrow-right-24: Start the tutorial](tutorial/index.md)
+
+-   :material-language-php:{ .lg .middle } **Coming from Laravel**
+
+    ---
+
+    The tutorial has a *Coming from Laravel?* box in every chapter that maps Eloquent and Artisan to LunarPhaseORM.
+
+    [:octicons-arrow-right-24: Tutorial](tutorial/index.md) · [Syntax Cheat Sheet](syntax-cheatsheet.md)
+
+-   :material-language-python:{ .lg .middle } **Coming from Django or SQLAlchemy**
+
+    ---
+
+    Each chapter also compares with Django's ORM and SQLAlchemy, so you can skim the parts you already know.
+
+    [:octicons-arrow-right-24: Tutorial](tutorial/index.md) · [Syntax Cheat Sheet](syntax-cheatsheet.md)
+
+-   :material-book-open-variant:{ .lg .middle } **Looking something up**
+
+    ---
+
+    Every option, method and command, with the exact behaviour on each database.
+
+    [:octicons-arrow-right-24: Guides and reference](getting-started.md)
+
+</div>
+
+---
+
+## Install
+
+```bash
+pip install lunarphase-orm                # includes SQLite
+pip install "lunarphase-orm[postgres]"    # adds PostgreSQL (asyncpg)
+pip install "lunarphase-orm[mysql]"       # adds MySQL (aiomysql)
+```
+
+LunarPhaseORM needs Python 3.9 or newer. These docs describe version 0.3.0 and newer; check yours with `pip show lunarphase-orm`.
+
+---
+
+## How these docs are organised
+
+| Section | Use it to | Style |
 |---|---|---|
-| [`lunarphase.core.model`](models-and-fields.md) | Metaclass attribute registration and Active Record API | `ModelBase`, `Model` |
-| [`lunarphase.core.fields`](models-and-fields.md) | Attribute descriptors and AST expression construction | `FieldDescriptor`, `PrimaryKeyField`, `StringField`, `IntegerField` |
-| [`lunarphase.core.state`](architecture.md) | Deprecated state trackers (no longer used by `Model`; removed in 1.0.0) | `StateTracker` (Rust), `PyStateTracker` |
-| [`lunarphase.query.builder`](query-builder.md) | AST compilation and parameter binding | `QueryBuilder`, `ColumnRef`, `BinaryOp` |
-| [`lunarphase.query.batcher`](relations-and-batching.md) | Event loop micro-task batching scheduler | `DeferredAutoBatcher` |
-| [`lunarphase.core.uow`](unit-of-work.md) | Transaction boundaries and identity mapping | `UnitOfWork`, `IdentityMap` |
-| [`lunarphase.migrations`](migrations-cli.md) | Schema extraction, diffing, and CLI execution | `SchemaDiffEngine`, `MigrationRunner`, `CLI` |
+| [Tutorial](tutorial/index.md) | learn, from the first line of code | step by step, one small project |
+| [Guides and reference](getting-started.md) | look up a feature or an option | complete, organised by topic |
+
+Every code example in the tutorial, and the output printed below it, is run by the project's test suite, so they always match the current version.
+
+**Need help?** Open an issue on [GitHub](https://github.com/LunarPy-Labs/LunarPhaseORM/issues).

@@ -1,0 +1,12 @@
+Created: 1 Ada Lovelace
+Before save: None
+After save: 2
+All authors: [<Author id=1>, <Author id=2>]
+- 1: Ada Lovelace <ada@example.com>
+- 2: Grace Hopper <grace@example.com>
+Found: Grace Hopper
+Missing: None
+Changed? True {'name': 'Grace Brewster Hopper'}
+[lunarphase.sql] UPDATE authors SET name = ? WHERE id = ?  ('Grace Brewster Hopper', 2)
+Changed? False
+Authors left: 1

@@ -23,6 +23,24 @@ This page describes how LunarPhaseORM stores model state, turns database rows in
 +---------------------------------------------------------------+
 ```
 
+## Modules
+
+| Module | Responsibility | Main classes and functions |
+|---|---|---|
+| `lunarphase.core.model` | Models, the Active Record API, hooks, soft deletes | `Model`, `ModelBase`, `SoftDeletes` |
+| `lunarphase.core.fields` | Field descriptors (columns) and indexes | `StringField`, `IntegerField`, ..., `ForeignKeyField`, `Index` |
+| `lunarphase.core.ast` | Expression trees for conditions, arithmetic and aggregates | `ColumnRef`, `BinaryOp`, `BooleanOp`, `Func`, `Count`, `Raw` |
+| `lunarphase.core.relations` | Relations, sibling loading and eager loading | `HasMany`, `HasOne`, `BelongsTo`, `BelongsToMany` |
+| `lunarphase.core.uow` | Unit of Work and identity map | `UnitOfWork`, `IdentityMap` |
+| `lunarphase.query.builder` | Building queries and compiling them to each dialect's SQL | `QueryBuilder`, `CompoundQuery`, `CTE` |
+| `lunarphase.query.batcher` | Coalescing concurrent relation loads | `DeferredAutoBatcher` |
+| `lunarphase.db.engine` | Engines, connections, transactions, pools and replicas | `create_engine`, `DatabaseEngine`, `SQLiteEngine`, `PostgresEngine`, `MySQLEngine` |
+| `lunarphase.migrations` | Schema introspection, diffing and the migration runner | `MigrationDiff`, `SchemaExtractor`, `MigrationRunner` |
+| `lunarphase.seeding` | Factories and seeders | `Factory`, `Seeder` |
+| `lunarphase.integrations` | Pydantic schemas and web framework integrations | `asgi`, `fastapi`, `litestar`, `sanic`, `pydantic` |
+| `lunarphase.cli` | The `lunarphase` command | `cli_entrypoint` |
+| `lunarphase.core.state` | Deprecated state trackers, removed in 1.0.0 | |
+
 ---
 
 ## Instance State and Dirty Tracking

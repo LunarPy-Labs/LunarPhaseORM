@@ -65,7 +65,7 @@ Measured with `benchmarks/orm_benchmark.py`; see [BENCHMARK.md](BENCHMARK.md) fo
     - `or_where()`.
     - New operators `not_in()`, `not_like()` and `between()`.
     - Column-to-column comparisons and arithmetic (`Post.views + 1`). `/` is true division on every database (`7 / 2` is `3.5`), and dividing by zero gives `NULL` instead of an error on PostgreSQL.
-  - **Results that do not depend on the database** (see [Database Differences](docs/database-differences.md)):
+  - **Results that do not depend on the database** (see [Database Differences](docs/en/database-differences.md)):
     - `ilike()` / `not_ilike()` and `like(pattern, case_sensitive=True/False)` match with the same case rules everywhere, with `\` escaping `%` and `_`. Plain `like()` keeps each database's rules.
     - `lower()` / `upper()` on columns and JSON paths, e.g. `User.email.lower() == "ada@example.com"`.
     - `order_by(..., nulls="first" | "last")` on queries and set operations (emulated on SQLite and MySQL). `order_by()` also accepts expressions such as `User.name.lower()` or `Item.price / Item.weight`.
@@ -104,7 +104,7 @@ Measured with `benchmarks/orm_benchmark.py`; see [BENCHMARK.md](BENCHMARK.md) fo
   - `"update"` makes every field optional for PATCH bodies, but still rejects `null` for non-nullable columns.
   - Defaults, nullability and `VARCHAR(n)` lengths carry over. `include=`, `exclude=` and `name=` customize the schema, and repeated calls return the same class.
   - Install with the new `pydantic` extra: `pip install "lunarphase-orm[pydantic]"`.
-- **Request-scoped Unit of Work for ASGI apps (roadmap phase 8):** `lunarphase.integrations.asgi.UnitOfWorkMiddleware` gives each HTTP request its own `UnitOfWork`, for Starlette and any ASGI framework. See [Web Frameworks](docs/web-frameworks.md).
+- **Request-scoped Unit of Work for ASGI apps (roadmap phase 8):** `lunarphase.integrations.asgi.UnitOfWorkMiddleware` gives each HTTP request its own `UnitOfWork`, for Starlette and any ASGI framework. See [Web Frameworks](docs/en/web-frameworks.md).
   - Tracked changes are committed in one transaction before the response is sent. If the commit fails, the client gets a 500 response instead of the handler's response, and the error is re-raised so the server logs it.
   - 4xx / 5xx responses and exceptions discard the changes. `commit_on=` changes the policy.
   - Changes made while streaming a body or in background tasks are committed when the application finishes.
@@ -210,6 +210,15 @@ Measured with `benchmarks/orm_benchmark.py`; see [BENCHMARK.md](BENCHMARK.md) fo
 - The release workflow works on current GitHub runners: Python 3.9 is no longer available on `ubuntu-latest`, and the `macos-14` image was retired.
 - Before publishing, the release workflow checks every distribution with `twine check` and installs the Linux wheel on Debian 11 for a smoke test.
 - Publishing uses PyPI trusted publishing instead of an API token.
+- A docs job builds the documentation with `mkdocs build --strict`, so a broken link or a missing example file fails CI.
+
+### Documentation
+
+- The documentation is in English and Indonesian (language switch in the header; untranslated pages show the English text).
+- A new tutorial teaches LunarPhaseORM step by step by building a small blog: first program and `async`/`await`, models and migrations, create/read/update/delete, and finding data. Every chapter explains each line, lists common mistakes with their exact error messages, and compares with Laravel, Django and SQLAlchemy.
+- The tutorial's programs and their printed output come from `docs_src/tutorial/`, which `tests/test_docs_examples.py` runs step by step, so the docs cannot drift from the library.
+- A new home page for newcomers. The previous overview's module table moved to Core Architecture.
+- The pages moved from `docs/` to `docs/en/`; their URLs did not change.
 
 ## [0.2.0] - 2026-11-30
 

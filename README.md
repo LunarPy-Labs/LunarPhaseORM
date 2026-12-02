@@ -31,7 +31,7 @@
 - 🛡️ **Type-Safe Query Builder**: Fluent API with native Python operator overloading (`User.age > 18`) producing AST query nodes cleanly.
 - 🔄 **Unit of Work & Session Transactions**: Guarantees object identity via `IdentityMap` and provides atomic transaction blocks (`async with session.begin()`) with automatic rollback on failure. Nested `engine.transaction()` blocks are savepoints.
 - 🪝 **Model Hooks & Soft Deletes**: `before_save`, `after_create`, `before_delete`, ... as plain or `async` methods, and `SoftDeletes` models whose deleted rows stay in the table but out of every query.
-- 🌐 **Web Framework Integration**: FastAPI, Starlette, Litestar and Sanic. Each request gets its own Unit of Work, committed before the response is sent, and `Model.to_pydantic()` generates request/response schemas. See [Web Frameworks](docs/web-frameworks.md).
+- 🌐 **Web Framework Integration**: FastAPI, Starlette, Litestar and Sanic. Each request gets its own Unit of Work, committed before the response is sent, and `Model.to_pydantic()` generates request/response schemas. See [Web Frameworks](docs/en/web-frameworks.md).
 - 🛠 **CLI Auto-Migration System**: Automated database schema diffing and reversible DDL script generation (`lunarphase make:migration`, `migrate`, `rollback`, `reset`, `refresh`, `fresh`, `status`, with Laravel-style batches), including `FOREIGN KEY` constraints with `ON DELETE CASCADE` / `SET NULL` / `RESTRICT` from `ForeignKeyField`, indexes and changed columns. Seeders and model factories fill the database (`make:seeder`, `db:seed`).
 
 ---
