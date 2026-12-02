@@ -57,7 +57,7 @@ Queries go through `DatabaseEngine.fetch_rows()`. It returns the column names an
 | PostgreSQL | `asyncpg` | Connection pool. `?` placeholders become `$1`, `$2`, ... (literals and comments are skipped). `JSONField` columns are `JSONB`. |
 | MySQL | `aiomysql` | Connection pool. `?` becomes `%s` and a literal `%` becomes `%%`. |
 
-`engine.transaction()` pins one connection for the duration of the block (via `contextvars`), so every statement in it runs atomically. INSERT, UPDATE and DELETE statements are built in Python and cached per table, column set and dialect.
+`engine.transaction()` pins one connection for the duration of the block (via `contextvars`), so every statement in it runs atomically. A nested `transaction()` opens a savepoint on that connection. INSERT, UPDATE and DELETE statements are built in Python and cached per table, column set and dialect.
 
 ---
 

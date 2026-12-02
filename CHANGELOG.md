@@ -47,6 +47,7 @@ Measured with `benchmarks/orm_benchmark.py`; see [BENCHMARK.md](BENCHMARK.md) fo
   - JSON path queries also work on existing `json` columns.
   - To use set operations on an existing table, convert the column: `ALTER TABLE t ALTER COLUMN c TYPE jsonb USING c::jsonb`.
 - `lunarphase rollback` reverts the last **batch**, i.e. everything the last `migrate` applied, like Laravel's `migrate:rollback`. It used to revert one migration file. Pass `--step 1` for the old behaviour. The bookkeeping table gains a `batch` column automatically, and migrations applied by earlier versions count as one batch each, so existing histories still roll back one at a time.
+- A nested `engine.transaction()` is a savepoint. When the nested block raises, only its own changes are rolled back, and the outer transaction can go on if the exception is caught. It used to join the outer transaction, so those changes were committed with it. Pass `savepoint=False` for the old behaviour. `bulk_create()` and `UnitOfWork.commit()` called inside a transaction now leave no partial rows behind when they fail.
 - MySQL connections set the `FOUND_ROWS` client flag, so `engine.execute()` and `query.update()` return the number of rows an `UPDATE` matched, as on SQLite and PostgreSQL. MySQL previously counted only rows whose values changed.
 - Linux wheels target manylinux2014 (glibc 2.17). Since 0.1.3 the x86_64 wheel required glibc 2.34 or newer. Older distributions (Ubuntu 20.04, Debian 11, Amazon Linux 2, RHEL 8) therefore fell back to the source distribution and needed a Rust toolchain to install.
 
@@ -115,6 +116,9 @@ Measured with `benchmarks/orm_benchmark.py`; see [BENCHMARK.md](BENCHMARK.md) fo
   - A failed commit is answered by the app's error handling, so a handler registered for the exception can choose the status. Sanic would otherwise only log errors from response middleware and send the original response.
   - The engine is connected and disconnected with the server, in every worker.
 - `get_or_404(Model, pk)` for FastAPI, Litestar and Sanic.
+- **Savepoints:** a nested `engine.transaction()` runs as `SAVEPOINT` / `RELEASE SAVEPOINT`, and an exception inside it runs `ROLLBACK TO SAVEPOINT`, on SQLite, PostgreSQL and MySQL.
+  - A failed statement inside a nested block (for example a duplicate key) can be caught and the outer transaction continued, also on PostgreSQL, which otherwise refuses every statement after an error.
+  - Tasks started inside a transaction share it. When a nested block fails after another task wrote inside it, or while another task's nested block is still open, rolling back to the savepoint would undo that task's work as well. The whole transaction is then rolled back with a `RuntimeError` instead.
 - **Migrations detect changed columns** (type, nullability, default) and alter them: `ALTER COLUMN` on PostgreSQL, `MODIFY COLUMN` on MySQL. Downgrades restore the previous definition.
   - Types are compared in a normalized form per database (on SQLite by type affinity), so tables created by migrations or by hand with equivalent types report no changes.
   - Defaults that are SQL expressions (`CURRENT_TIMESTAMP`, `nextval(...)`) are left alone.

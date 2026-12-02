@@ -40,16 +40,50 @@ def _dialect_from_url(url: str) -> str:
     )
 
 
+class _Savepoint:
+    """One nested ``transaction()`` block."""
+
+    __slots__ = ("name", "foreign_writes")
+
+    def __init__(self, name: str):
+        self.name = name
+        # Set when a statement from outside this block (another task) ran
+        # while it was the innermost savepoint: rolling back to it would
+        # undo that statement too.
+        self.foreign_writes = False
+
+
+#: The savepoint block the current task runs in (inherited by tasks it starts).
+_current_savepoint: "contextvars.ContextVar[Optional[_Savepoint]]" = contextvars.ContextVar(
+    "lunarphase_savepoint", default=None
+)
+
+
 class _Transaction:
-    """Marker for an active transaction; holds the pinned connection.
+    """Marker for an active transaction; holds the pinned connection and its
+    open savepoints (innermost last).
 
     Hashable by identity, so it can also key per-transaction caches.
     """
 
-    __slots__ = ("conn",)
+    __slots__ = ("conn", "savepoints", "_counter", "doomed")
 
     def __init__(self, conn: Any):
         self.conn = conn
+        self.savepoints: List[_Savepoint] = []
+        self._counter = 0
+        #: Why the transaction must roll back instead of committing, if it must.
+        self.doomed: Optional[str] = None
+
+    def note_statement(self) -> None:
+        """Called before each statement while savepoints are open."""
+        innermost = self.savepoints[-1]
+        if _current_savepoint.get() is not innermost:
+            innermost.foreign_writes = True
+
+    def next_savepoint_name(self) -> str:
+        self._counter += 1
+        return f"lunarphase_sp_{self._counter}"
 
 
 class _LoopLocalLock:
@@ -154,28 +188,87 @@ class DatabaseEngine:
         return self._tx_var.get()
 
     @asynccontextmanager
-    async def transaction(self) -> AsyncIterator["DatabaseEngine"]:
+    async def transaction(self, savepoint: bool = True) -> AsyncIterator["DatabaseEngine"]:
         """Run the enclosed queries atomically.
 
         Every query issued by this task (and tasks it spawns) inside the block
         uses one pinned connection. Leaving the block commits; an exception
-        rolls back and propagates. A nested ``transaction()`` joins the outer
-        one.
+        rolls back and propagates.
+
+        A nested ``transaction()`` is a savepoint: an exception rolls back only
+        the nested block's changes (the outer transaction can go on if the
+        exception is caught). ``savepoint=False`` joins the outer transaction
+        instead, which saves two statements.
         """
-        if self._tx_var.get() is not None:
-            yield self
+        tx = self._tx_var.get()
+        if tx is not None:
+            if not savepoint:
+                yield self
+                return
+            async with self._savepoint(tx):
+                yield self
             return
         async with self._begin() as conn:
-            token = self._tx_var.set(_Transaction(conn))
+            tx = _Transaction(conn)
+            token = self._tx_var.set(tx)
+            sp_token = _current_savepoint.set(None)
             self._log_sql("BEGIN")
             try:
                 yield self
+                if tx.doomed:
+                    raise RuntimeError(f"transaction rolled back: {tx.doomed}")
             except BaseException:
                 self._log_sql("ROLLBACK")
                 raise
             finally:
+                _current_savepoint.reset(sp_token)
                 self._tx_var.reset(token)
             self._log_sql("COMMIT")
+
+    @asynccontextmanager
+    async def _savepoint(self, tx: _Transaction) -> AsyncIterator[None]:
+        savepoint = _Savepoint(tx.next_savepoint_name())
+        await self.execute(f"SAVEPOINT {savepoint.name}")
+        tx.savepoints.append(savepoint)
+        token = _current_savepoint.set(savepoint)
+        try:
+            yield
+        except BaseException:
+            await self._end_savepoint(tx, savepoint, failed=True)
+            raise
+        else:
+            await self._end_savepoint(tx, savepoint, failed=False)
+        finally:
+            _current_savepoint.reset(token)
+
+    async def _end_savepoint(self, tx: _Transaction, savepoint: _Savepoint, failed: bool) -> None:
+        stack = tx.savepoints
+        innermost = stack[-1] is savepoint
+        try:
+            if not innermost:
+                # A concurrent task opened a savepoint inside this one and has
+                # not finished. Releasing ours would release theirs too, and
+                # rolling back would undo their work: leave it to COMMIT.
+                if failed:
+                    tx.doomed = "a nested transaction failed while another task's nested transaction was open"
+                return
+            if failed:
+                if savepoint.foreign_writes:
+                    # Another task wrote inside this block: rolling back to the
+                    # savepoint would undo its writes as well.
+                    tx.doomed = "a nested transaction failed after another task wrote inside it"
+                    return
+                await self.execute(f"ROLLBACK TO SAVEPOINT {savepoint.name}")
+            await self.execute(f"RELEASE SAVEPOINT {savepoint.name}")
+        except BaseException:
+            tx.doomed = tx.doomed or f"could not end savepoint {savepoint.name}"
+            if not failed:
+                raise
+        finally:
+            index = stack.index(savepoint)
+            del stack[index]
+            if savepoint.foreign_writes and index > 0:
+                stack[index - 1].foreign_writes = True  # its statements now belong to the enclosing block
 
     def _begin(self):
         """Async context manager yielding a connection inside BEGIN..COMMIT."""
@@ -300,6 +393,8 @@ class SQLiteEngine(DatabaseEngine):
     async def _connection(self) -> AsyncIterator[Any]:
         tx = self._tx_var.get()
         if tx is not None:
+            if tx.savepoints:
+                tx.note_statement()
             yield tx.conn
             return
         await self.connect()
@@ -441,6 +536,8 @@ class MySQLEngine(DatabaseEngine):
     async def _connection(self) -> AsyncIterator[Any]:
         tx = self._tx_var.get()
         if tx is not None:
+            if tx.savepoints:
+                tx.note_statement()
             yield tx.conn
             return
         await self.connect()
@@ -520,6 +617,8 @@ class PostgresEngine(DatabaseEngine):
     async def _connection(self) -> AsyncIterator[Any]:
         tx = self._tx_var.get()
         if tx is not None:
+            if tx.savepoints:
+                tx.note_statement()
             yield tx.conn
             return
         await self.connect()

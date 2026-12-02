@@ -71,7 +71,7 @@ May - Jun               Jul - Aug           Sep - Oct           Nov - Dec       
   - [ ] Seeders and factories (`make:seeder`, `db:seed`).
   - [ ] Model hooks (`before_save`, `after_delete`, ...) and soft deletes.
   - [ ] `BelongsToMany` (pivot tables) and nested eager loading (`with_relations("posts.comments")`).
-  - [ ] Savepoints for nested transactions.
+  - [x] Savepoints for nested transactions.
 - **Priority 3:**
   - [ ] Connection pool settings and read replicas.
   - [ ] Benchmark suite against other ORMs in CI; deprecate the unused Rust classes (`StateTracker`, `QueryCompiler`, `BatchAggregator`).

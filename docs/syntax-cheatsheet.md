@@ -265,6 +265,15 @@ async with uow.begin():
     
     post = Post(user_id=user.id, title="First Post")
     uow.register_new(post)
+
+# Engine transactions; a nested one is a savepoint
+async with engine.transaction():
+    await Order.create(total=120)
+    try:
+        async with engine.transaction():   # SAVEPOINT
+            await Coupon.create(code="WELCOME")
+    except Exception:
+        pass                               # only the coupon is rolled back
 ```
 
 ---

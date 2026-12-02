@@ -114,6 +114,30 @@ async with engine.transaction():
 
 > **MySQL note:** MySQL commits DDL statements (`CREATE`, `ALTER`, `DROP`) implicitly, so they cannot be rolled back.
 
+### Nested Transactions (Savepoints)
+
+A `transaction()` inside another one is a **savepoint**. If the inner block raises, only its own changes are rolled back; when you catch the exception, the outer transaction goes on and can still commit:
+
+```python
+async with engine.transaction():
+    order = await Order.create(total=120)
+    try:
+        async with engine.transaction():  # SAVEPOINT
+            await Coupon.create(code="WELCOME", order_id=order.id)
+    except IntegrityError:  # e.g. the coupon code is already taken
+        pass  # ROLLBACK TO SAVEPOINT: only the coupon is gone
+    await Payment.create(order_id=order.id)
+# COMMIT: the order and the payment are saved
+```
+
+This also works on PostgreSQL, which otherwise refuses every statement in a transaction after one has failed. Savepoints nest to any depth, and the outer transaction still decides: if it rolls back, everything inside it is rolled back too.
+
+`bulk_create()` and `UnitOfWork.commit()` use a savepoint when they run inside a transaction, so a failure leaves no partial rows behind.
+
+Pass `savepoint=False` to join the outer transaction instead, which saves the `SAVEPOINT` and `RELEASE` statements; then the inner block's changes stay when its exception is caught.
+
+**Concurrent tasks.** Tasks started inside a transaction (for example with `asyncio.gather`) share it, and their nested blocks share its savepoints. If a nested block fails after another task wrote inside it, or while another task's nested block is still open, rolling back to the savepoint would undo that task's work too. LunarPhaseORM then rolls back the **whole** transaction and raises `RuntimeError` when the outer block ends, so no task's work is lost silently. Only SQLite runs statements of several tasks on one connection; asyncpg and aiomysql allow one statement at a time per connection.
+
 ## 5. In Web Applications
 
 Web framework integrations give every HTTP request its own `UnitOfWork`, committed before the response is sent and rolled back for error responses. See [Web Frameworks](web-frameworks.md) for FastAPI, Starlette, Litestar and Sanic.
