@@ -100,6 +100,8 @@ On rollback, pending registrations are discarded and unsaved changes on tracked 
 - in-memory objects are restored to their pre-commit state (for example, a new object's generated `id` goes back to `None`);
 - the registrations are kept, so you can fix the problem and call `commit()` again.
 
+**Changed rows are written in batches.** Consecutive changed objects of one model whose changes touch the same columns share one batched `UPDATE` (`executemany` on SQLite and PostgreSQL, `CASE` statements on MySQL). The order of the writes is kept, and only changed columns are sent. Objects of a model with save or update hooks, or with its own `save()`, are saved one by one so that those run. Changing a field of 1000 loaded rows and committing takes about 4 ms on SQLite, against about 33 ms with `save()` per object.
+
 Instances stay tracked after a successful `commit()` (and after `rollback()`): a change made later in the same block is written by the next `commit()` or when the block ends. Objects inserted by a commit are tracked from then on; deleted ones are not.
 
 `commit()` with nothing to write does not touch the database.

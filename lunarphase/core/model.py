@@ -178,6 +178,90 @@ def _delete_sql(table: str, pk_name: str) -> str:
     return f"DELETE FROM {table} WHERE {pk_name} = ?"
 
 
+# Rows per MySQL CASE statement: each CASE is scanned row by row, so keep them short.
+_CASE_ROWS = 200
+
+
+@lru_cache(maxsize=1024)
+def _case_update_sql(table: str, cols: Tuple[str, ...], pk_name: str, rows: int) -> str:
+    """``UPDATE t SET c = CASE pk WHEN ? THEN ? ... END, ... WHERE pk IN (...)``: many
+    rows in one statement, for MySQL, where executemany sends UPDATEs one by one."""
+    whens = " ".join(["WHEN ? THEN ?"] * rows)
+    assignments = ", ".join(f"{col} = CASE {pk_name} {whens} END" for col in cols)
+    return f"UPDATE {table} SET {assignments} WHERE {pk_name} IN ({', '.join(['?'] * rows)})"
+
+
+_UPDATE_HOOKS = frozenset({"before_save", "after_save", "before_update", "after_update"})
+
+
+async def _write_updates(engine: DatabaseEngine, cls: Any, cols: Tuple[str, ...], objects: List[Any]) -> None:
+    """``UPDATE`` the same columns of many rows of ``cls`` with few statements, then
+    refresh the instances' snapshots."""
+    if len(objects) == 1:
+        await objects[0]._update(engine)
+        return
+    dialect = engine.dialect
+    table, pk_name = cls.__tablename__, cls._primary_key_name
+    fields = [(col, cls._fields[col]) for col in cols]
+    rows = [
+        (tuple(field.to_db(obj.__dict__.get(col), dialect) for col, field in fields), obj._pk_for_where())
+        for obj in objects
+    ]
+    if dialect == "mysql":
+        size = max(1, min(_CASE_ROWS, 60000 // (2 * len(cols) + 1)))  # placeholders per statement
+        for start in range(0, len(rows), size):
+            chunk = rows[start:start + size]
+            params: List[Any] = []
+            for index in range(len(cols)):
+                for values, pk in chunk:
+                    params += (pk, values[index])
+            params.extend(pk for _, pk in chunk)
+            await engine.execute(_case_update_sql(table, cols, pk_name, len(chunk)), tuple(params))
+    else:
+        await engine.execute_many(_update_sql(table, cols, pk_name), [values + (pk,) for values, pk in rows])
+    for obj in objects:
+        obj._hydrate_snapshot()
+
+
+async def _save_changed(engine: DatabaseEngine, objects: Iterable[Any], hooks: bool) -> int:
+    """Write the changed columns of stored ``objects``, in order. Consecutive
+    objects of one model with the same changed columns share statements; an
+    object whose primary key changed, or (with ``hooks``) whose model has save
+    hooks or its own ``save()``, is written alone. Returns how many were written."""
+    written = 0
+    run_key: Any = None
+    run: List[Any] = []
+
+    async def flush() -> None:
+        if run:
+            await _write_updates(engine, run_key[0], run_key[1], run)
+            run.clear()
+
+    for obj in objects:
+        cls = type(obj)
+        cols = tuple(obj._changed_fields())
+        if not cols:
+            continue
+        written += 1
+        alone = cls._primary_key_name in cols or (
+            hooks and (not cls._hooks.isdisjoint(_UPDATE_HOOKS) or cls.save is not Model.save)
+        )
+        if alone:
+            await flush()
+            if hooks:
+                await obj.save(engine=engine)
+            else:
+                await obj._update(engine)
+            continue
+        key = (cls, cols)
+        if key != run_key:
+            await flush()
+            run_key = key
+        run.append(obj)
+    await flush()
+    return written
+
+
 def _collect_indexes(model_name: str, fields: Dict[str, FieldDescriptor], declared: Any) -> Tuple[Index, ...]:
     """Indexes from ``unique=`` / ``index=`` fields and ``__indexes__``, validated."""
     indexes: List[Index] = []
@@ -625,6 +709,35 @@ class Model(metaclass=ModelBase):
                 return await steps()
         except BaseException:
             self._restore(memento)
+            raise
+
+    @classmethod
+    async def bulk_update(cls: Type[M], objects: Iterable[M]) -> int:
+        """Save the changed columns of many stored instances with few statements.
+
+        Instances whose changes touch the same columns share one batched
+        ``UPDATE`` (``executemany`` on SQLite and PostgreSQL, ``CASE`` statements
+        on MySQL), all in one transaction. Unchanged instances are skipped, and
+        model hooks do not run (as for ``bulk_create()``). Returns how many
+        instances were written. Inside ``async with UnitOfWork().begin()`` the
+        commit batches the same way, with hooks.
+        """
+        instances = list(dict.fromkeys(objects))
+        for obj in instances:
+            if not isinstance(obj, cls):
+                raise TypeError(f"{cls.__name__}.bulk_update() got {obj!r}")
+            if not obj._persisted:
+                raise ValueError(f"{cls.__name__}.bulk_update(): {obj!r} is not stored yet; use save() or bulk_create()")
+        if not instances:
+            return 0
+        engine = get_engine()
+        mementos = [(obj, obj._memento()) for obj in instances]
+        try:
+            async with engine.transaction():
+                return await _save_changed(engine, instances, hooks=False)
+        except BaseException:
+            for obj, memento in mementos:
+                obj._restore(memento)  # the database rolled back: so do the snapshots
             raise
 
     # ------------------------------------------------------------------

@@ -252,6 +252,7 @@ rows = await Order.query().group_by(Order.user_id).having(Count() > 3).values(Or
 
 # Bulk writes
 await User.bulk_create([{"name": "Ada"}, {"name": "Bob"}])
+await User.bulk_update(users)        # changed columns of loaded instances, batched
 await Post.where(Post.id == 1).update(views=Post.views + 1)
 await Session.where(Session.expired == True).delete()
 ```

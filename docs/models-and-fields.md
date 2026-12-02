@@ -198,7 +198,7 @@ class Article(Model):
 - `save()` on an unchanged instance runs `before_save` only. If that hook changes a field, the change is written and the update hooks run.
 - **An exception in a hook stops the operation.** When a model defines an `after_*` hook, the write and its hooks run in one transaction (a savepoint inside an existing transaction), so an exception in `after_create` also rolls the `INSERT` back and leaves the instance as it was before `save()`. Models with only `before_*` hooks need no transaction.
 - `UnitOfWork.commit()` runs the hooks of every object it writes inside its own transaction.
-- `bulk_create()`, `query.update()` and `query.delete()` do not load instances and run no hooks.
+- `bulk_create()`, `bulk_update()`, `query.update()` and `query.delete()` run no hooks.
 
 ### Soft Deletes
 

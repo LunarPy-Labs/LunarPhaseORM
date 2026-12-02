@@ -70,6 +70,7 @@ async def usage() -> None:
     assert_type(post, Post)
     assert_type(await post.save(), bool)
     assert_type(await Post.bulk_create([{"author_id": 1, "title": "x"}]), List[Post])
+    assert_type(await Post.bulk_update([post]), int)
     assert_type(await Post.raw("SELECT * FROM posts"), List[Post])
     assert_type(Post.where(id=1).union(Post.where(id=2)), CompoundQuery[Post])
 

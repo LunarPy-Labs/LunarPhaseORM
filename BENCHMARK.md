@@ -88,12 +88,13 @@ Measured on the machine above with CPython 3.13.11:
 
 | Workload | aiosqlite (no ORM) 0.22.1 | LunarPhaseORM 0.2.0+ | SQLAlchemy 2.1.9 | Tortoise ORM 1.1.9 |
 |---|---:|---:|---:|---:|
-| Insert 1000 rows one by one, in one transaction | 28.6 ms | **35.7 ms** | 188.1 ms | 42.5 ms |
-| Insert 1000 rows with one bulk call | 1.2 ms | **4.9 ms** | 8.5 ms | 6.1 ms |
-| Load 1000 rows as objects | 0.7 ms | **1.3 ms** | 3.7 ms | 3.6 ms |
-| Fetch 500 rows by primary key, one query each | 14.3 ms | **21.0 ms** | 95.5 ms | 44.1 ms |
-| Change one field of 1000 loaded rows and save, in one transaction | 0.7 ms | 33.6 ms | **8.8 ms** | 37.8 ms |
-| Load 100 authors with their 10 posts | 0.7 ms | **1.4 ms** | 4.9 ms | 3.8 ms |
+| Insert 1000 rows one by one, in one transaction | 28.6 ms | **35.1 ms** | 203.8 ms | 43.6 ms |
+| Insert 1000 rows with one bulk call | 1.2 ms | **5.1 ms** | 9.3 ms | 6.4 ms |
+| Load 1000 rows as objects | 0.7 ms | **1.3 ms** | 4.1 ms | 3.7 ms |
+| Fetch 500 rows by primary key, one query each | 14.2 ms | **20.9 ms** | 102.6 ms | 44.6 ms |
+| Change one field of 1000 loaded rows, save each one, in one transaction | 27.6 ms | **32.7 ms** | 173.7 ms | 38.4 ms |
+| Change one field of 1000 loaded rows, save them together | 0.7 ms | **4.4 ms** | 9.0 ms | 16.4 ms |
+| Load 100 authors with their 10 posts | 0.7 ms | **1.4 ms** | 5.5 ms | 3.9 ms |
 
 Lower is better; the fastest ORM is in bold.
 
@@ -105,16 +106,17 @@ How each ORM is used, following its documentation:
 | Bulk insert | `bulk_create(dicts)` | `insert(Model).returning(Model)` with dicts | `bulk_create(objects)` |
 | Load rows | `all()` | `session.scalars(select(Model))` | `all()` |
 | By primary key | `where(id=...).first()` | `session.get()` in a new session | `get(id=...)` |
-| Update | `save()` per object (changed column only) | change the objects, then `commit()` | `save()` per object (every column) |
+| Update each | `save()` per object (changed column only) | `flush()` per object | `save()` per object (every column) |
+| Update together | `UnitOfWork` commit (or `bulk_update()`) | change the objects, then `commit()` | `bulk_update(objects, fields=["qty"])` |
 | Relations | `with_relations("posts")` | `selectinload(Author.posts)` | `prefetch_related("posts")` |
 
-SQLAlchemy uses `AsyncSession(expire_on_commit=False)`, as its asyncio documentation recommends.
+SQLAlchemy uses `AsyncSession(expire_on_commit=False)`, as its asyncio documentation recommends. The "save them together" floor is one `executemany`.
 
 What the numbers show:
 
-- **Update:** SQLAlchemy's unit of work sends the 1000 `UPDATE`s as one batched `executemany`, so it is about 4× faster than LunarPhaseORM and Tortoise, which run one statement per `save()`. For set-based changes, `query.update(qty=Item.qty + 1)` is a single statement in LunarPhaseORM. Batching the statements of `UnitOfWork.commit()` the same way is a possible improvement.
-- **Insert one by one:** most of SQLAlchemy's time goes into flushing its unit of work once per row. Adding every object and committing once is its bulk path.
-- Elsewhere LunarPhaseORM adds the least on top of the driver, between 0.6 µs (loading a row) and 13 µs (a lookup by primary key) per row or query.
+- **Update together:** the unit of work commit groups the changed rows into one batched `UPDATE` (`executemany`), as SQLAlchemy's does, with less work per object: 3.7 µs on top of the driver, against 8.3 µs for SQLAlchemy. Tortoise's `bulk_update()` builds `CASE` statements. Before this batching, LunarPhaseORM needed 33.6 ms here, one statement per object.
+- **Saving rows one by one** (insert or update) is dominated by the driver: each statement is one round trip to aiosqlite's thread. SQLAlchemy additionally flushes its unit of work for every object.
+- Per row or query, LunarPhaseORM adds between 0.6 µs (loading a row) and 13 µs (a lookup by primary key) on top of the driver.
 
 The CI job "Benchmarks vs other ORMs" runs the script on every push and pull request (pinned versions in `benchmarks/requirements-compare.txt`) and shows the table on the run's summary page. Shared CI machines are noisy, so the job reports the numbers but never fails because of them.
 

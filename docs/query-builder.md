@@ -235,6 +235,11 @@ Results have the same Python type on every database, in `values()` and in `sum()
 # Multi-row INSERT in one transaction; accepts instances or dicts
 users = await User.bulk_create([{"name": "Ada"}, {"name": "Bob"}], batch_size=500)
 
+# Save the changed columns of many loaded instances with batched UPDATEs
+for user in users:
+    user.score += 10
+await User.bulk_update(users)   # returns how many instances had changes
+
 # UPDATE ... WHERE ...; returns the number of matching rows
 await Post.where(Post.author_id == 7).update(published=True)
 await Post.where(Post.id == 1).update(views=Post.views + 1)   # atomic increment
@@ -244,6 +249,7 @@ await Session.where(Session.expires_at < now).delete()
 ```
 
 - `bulk_create()` sets generated primary keys on PostgreSQL and SQLite 3.35+ (older SQLite inserts row by row). MySQL cannot return them, so the instances keep `None`; reload them before calling `save()` or `delete()` on them.
+- `bulk_update()` groups instances whose changes touch the same columns: one `executemany` on SQLite and PostgreSQL, `UPDATE ... CASE` statements of up to 200 rows on MySQL. Everything runs in one transaction; if it fails, the instances keep their unsaved changes. Unchanged instances are skipped, an instance whose primary key changed is updated on its own, and model hooks do not run. For 1000 rows it is about 7× faster than calling `save()` on each (see BENCHMARK.md).
 - `update()` / `delete()` do not refresh instances already loaded in memory, and cannot be combined with `join()`, `group_by()`, `order_by()`, `limit()` or `offset()`.
 
 ---

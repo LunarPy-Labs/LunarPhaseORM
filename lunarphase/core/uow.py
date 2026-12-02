@@ -171,8 +171,10 @@ class UnitOfWork:
             async with engine.transaction():
                 for obj in new:
                     await obj.save(engine=engine)
-                for obj in dirty:
-                    await obj.save(engine=engine)
+                # Changed rows share batched UPDATEs where they can (hooks still run).
+                from lunarphase.core.model import _save_changed
+
+                await _save_changed(engine, dirty, hooks=True)
                 for obj in deleted:
                     await obj.delete(engine=engine)
         except BaseException:

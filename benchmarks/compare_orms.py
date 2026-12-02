@@ -32,7 +32,8 @@ WORKLOADS = {
     "bulk_insert": "Insert {rows} rows with one bulk call",
     "select_all": "Load {rows} rows as objects",
     "get_by_pk": "Fetch {lookups} rows by primary key, one query each",
-    "update": "Change one field of {rows} loaded rows and save, in one transaction",
+    "update_each": "Change one field of {rows} loaded rows, save each one, in one transaction",
+    "update_batch": "Change one field of {rows} loaded rows, save them together",
     "relations": "Load {authors} authors with their {posts} posts",
 }
 ORMS = ["aiosqlite", "lunarphase", "sqlalchemy", "tortoise"]
@@ -99,9 +100,14 @@ async def run_aiosqlite(sizes: Dict[str, int]) -> Dict[str, float]:
         with timer.measure("get_by_pk"):
             for i in range(1, lookups + 1):
                 await db.execute_fetchall("SELECT * FROM bench_items WHERE id = ?", (i,))
-        with timer.measure("update"):
+        with timer.measure("update_each"):
             await db.execute("BEGIN")
-            await db.executemany("UPDATE bench_items SET qty = ? WHERE id = ?", [(row[2] + 1, row[0]) for row in loaded])
+            for row in loaded:
+                await db.execute("UPDATE bench_items SET qty = ? WHERE id = ?", (row[2] + 1, row[0]))
+            await db.execute("COMMIT")
+        with timer.measure("update_batch"):
+            await db.execute("BEGIN")
+            await db.executemany("UPDATE bench_items SET qty = ? WHERE id = ?", [(row[2] + 2, row[0]) for row in loaded])
             await db.execute("COMMIT")
         await db.executemany("INSERT INTO bench_authors (name) VALUES (?)", [(f"author {a}",) for a in range(authors)])
         await db.executemany("INSERT INTO bench_posts (author_id, title) VALUES (?, ?)",
@@ -149,7 +155,7 @@ def lunarphase_models() -> types.SimpleNamespace:
 
 
 async def run_lunarphase(sizes: Dict[str, int], models: types.SimpleNamespace) -> Dict[str, float]:
-    from lunarphase import create_engine
+    from lunarphase import UnitOfWork, create_engine
     from lunarphase.migrations.diff import MigrationDiff
 
     Item, BulkItem, Author, Post = models.Item, models.BulkItem, models.Author, models.Post
@@ -170,11 +176,17 @@ async def run_lunarphase(sizes: Dict[str, int], models: types.SimpleNamespace) -
     with timer.measure("get_by_pk"):
         for i in range(1, lookups + 1):
             await Item.where(id=i).first()
-    with timer.measure("update"):
+    with timer.measure("update_each"):
         async with engine.transaction():
             for item in loaded:
                 item.qty += 1
                 await item.save()  # UPDATE of the changed column only
+    async with UnitOfWork().begin() as uow:
+        tracked = await Item.all()
+        with timer.measure("update_batch"):
+            for item in tracked:
+                item.qty += 1
+            await uow.commit()  # batched UPDATEs (Item.bulk_update(tracked) does the same)
     await Author.bulk_create([{"name": f"author {a}"} for a in range(authors)])
     await Post.bulk_create([{"author_id": a + 1, "title": f"post {p}"} for a in range(authors) for p in range(posts)])
     with timer.measure("relations"):
@@ -267,10 +279,17 @@ async def run_sqlalchemy(sizes: Dict[str, int], models: types.SimpleNamespace) -
                 await session.get(Item, i)
     async with Session() as session:
         loaded = (await session.scalars(select(Item))).all()
-        with timer.measure("update"):
+        with timer.measure("update_each"):
             for item in loaded:
                 item.qty += 1
-            await session.commit()  # the unit of work flushes the UPDATEs
+                await session.flush()  # one UPDATE per object, like save()
+            await session.commit()
+    async with Session() as session:
+        loaded = (await session.scalars(select(Item))).all()
+        with timer.measure("update_batch"):
+            for item in loaded:
+                item.qty += 1
+            await session.commit()  # the unit of work flushes the UPDATEs together
     async with Session() as session, session.begin():
         await session.execute(insert(Author), [{"name": f"author {a}"} for a in range(authors)])
         await session.execute(insert(Post), [{"author_id": a + 1, "title": f"post {p}"}
@@ -357,11 +376,16 @@ async def run_tortoise(sizes: Dict[str, int], models: types.SimpleNamespace) -> 
     with timer.measure("get_by_pk"):
         for i in range(1, lookups + 1):
             await Item.get(id=i)
-    with timer.measure("update"):
+    with timer.measure("update_each"):
         async with in_transaction():
             for item in loaded:
                 item.qty += 1
                 await item.save()  # Tortoise writes every column
+    loaded = await Item.all()
+    with timer.measure("update_batch"):
+        for item in loaded:
+            item.qty += 1
+        await Item.bulk_update(loaded, fields=["qty"])
     await Author.bulk_create([Author(name=f"author {a}") for a in range(authors)])
     await Post.bulk_create([Post(author_id=a + 1, title=f"post {p}") for a in range(authors) for p in range(posts)])
     with timer.measure("relations"):

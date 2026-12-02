@@ -488,6 +488,17 @@ class DatabaseEngine:
     async def execute_insert(self, sql: str, params: tuple = (), pk_name: str = "id") -> Any:
         raise NotImplementedError
 
+    async def execute_many(self, sql: str, param_sets: Sequence[tuple]) -> None:
+        """Run one statement once per parameter tuple, as fast as the driver allows
+        (SQLite and PostgreSQL send them together). Engines without a faster way
+        run them one by one."""
+        for params in param_sets:
+            await self.execute(sql, params)
+
+    def _log_many(self, sql: str, param_sets: Sequence[tuple]) -> None:
+        if self._echo or sql_logger.isEnabledFor(logging.DEBUG):
+            self._log_sql(f"{sql}  -- {len(param_sets)} parameter sets")
+
 
 def _make_worker_daemon(conn: Any) -> None:
     """Mark an unstarted aiosqlite worker thread as a daemon thread.
@@ -548,6 +559,14 @@ def _sqlite_lastrowid(db: Any, sql: str, params: tuple) -> Any:
         cursor.close()
 
 
+def _sqlite_executemany(db: Any, sql: str, param_sets: Any) -> int:
+    cursor = db.executemany(sql, param_sets)
+    try:
+        return cursor.rowcount
+    finally:
+        cursor.close()
+
+
 class SQLiteEngine(DatabaseEngine):
     def __init__(self, url: str, echo: bool = False, **options: Any):
         super().__init__(url, echo=echo, **options)  # pool settings do not apply: one connection
@@ -602,13 +621,17 @@ class SQLiteEngine(DatabaseEngine):
             yield self._conn
 
     @staticmethod
-    async def _call(conn: Any, worker: Any, sql: str, params: tuple) -> Any:
-        """Run ``worker(sqlite3_connection, sql, params)`` in one thread round trip."""
+    async def _call(conn: Any, worker: Any, sql: str, params: Any) -> Any:
+        """Run ``worker(sqlite3_connection, sql, params)`` in one thread round trip
+        (``params`` is a sequence of tuples for ``_sqlite_executemany``)."""
         run_in_thread = getattr(conn, "_execute", None)
         db = getattr(conn, "_conn", None)
         if run_in_thread is not None and db is not None:
             return await run_in_thread(worker, db, sql, params)
         # aiosqlite without these internals: the public (slower) cursor API.
+        if worker is _sqlite_executemany:
+            async with conn.executemany(sql, params) as cursor:
+                return cursor.rowcount
         async with conn.execute(sql, params) as cursor:
             if worker is _sqlite_rowcount:
                 return cursor.rowcount
@@ -668,6 +691,15 @@ class SQLiteEngine(DatabaseEngine):
         self._log_sql(sql, params)
         async with self._connection() as conn:
             return await self._call(conn, _sqlite_lastrowid, sql, params)
+
+    async def execute_many(self, sql: str, param_sets: Sequence[tuple]) -> None:
+        if not param_sets:
+            return
+        if self._replicas:
+            self._note_write()
+        self._log_many(sql, param_sets)
+        async with self._connection() as conn:
+            await self._call(conn, _sqlite_executemany, sql, param_sets)  # one thread round trip
 
 
 # SQL tokens that may contain a "?" that is not a placeholder: string
@@ -841,6 +873,19 @@ class MySQLEngine(DatabaseEngine):
                 await self._run(cur, sql, params)
                 return cur.lastrowid
 
+    async def execute_many(self, sql: str, param_sets: Sequence[tuple]) -> None:
+        # aiomysql folds INSERTs into one statement; other statements still
+        # run one at a time (Model.bulk_update() uses CASE statements instead).
+        if not param_sets:
+            return
+        if self._replicas:
+            self._note_write()
+        sql = _to_mysql_paramstyle(sql)
+        self._log_many(sql, param_sets)
+        async with self._connection() as conn:
+            async with conn.cursor() as cur:
+                await cur.executemany(sql, list(param_sets))
+
 
 class PostgresEngine(DatabaseEngine):
     def __init__(self, url: str, echo: bool = False, **options: Any):
@@ -956,6 +1001,16 @@ class PostgresEngine(DatabaseEngine):
             return row[pk_name]
         except KeyError:
             return None
+
+    async def execute_many(self, sql: str, param_sets: Sequence[tuple]) -> None:
+        if not param_sets:
+            return
+        if self._replicas:
+            self._note_write()
+        sql_conv = self._convert_placeholders(sql)
+        self._log_many(sql_conv, param_sets)
+        async with self._connection() as conn:
+            await conn.executemany(sql_conv, param_sets)  # pipelined: no round trip per row
 
 
 _default_engine: Optional[DatabaseEngine] = None

@@ -30,6 +30,7 @@ Measured with `benchmarks/orm_benchmark.py`; see [BENCHMARK.md](BENCHMARK.md) fo
 - **One thread round trip per SQLite statement.** Previously each statement took one round trip per cursor step.
 - **Cached SQL.** INSERT, UPDATE and DELETE statements are built in Python and cached. PostgreSQL inserts return only the primary key.
 - **Faster `exists()`.** It runs `SELECT 1 ... LIMIT 1` instead of `COUNT(*)`.
+- **Batched updates.** `UnitOfWork.commit()` writes changed rows in batches: consecutive objects of one model with the same changed columns share one `executemany` (SQLite, PostgreSQL) or `UPDATE ... CASE` statements (MySQL). Changing a field of 1000 loaded rows and committing went from about 33 ms to about 4 ms on SQLite. Objects with save / update hooks or their own `save()` are still saved one by one.
 - **Cheaper Unit of Work.** `commit()` with nothing to write opens no transaction (previously a `BEGIN` / `COMMIT` round trip). Loading rows through the identity map adds about half as much time as before, and checking tracked instances for changes is about 1.5× faster.
 
 ### Changed
@@ -121,6 +122,7 @@ Measured with `benchmarks/orm_benchmark.py`; see [BENCHMARK.md](BENCHMARK.md) fo
   - A failed commit is answered by the app's error handling, so a handler registered for the exception can choose the status. Sanic would otherwise only log errors from response middleware and send the original response.
   - The engine is connected and disconnected with the server, in every worker.
 - `get_or_404(Model, pk)` for FastAPI, Litestar and Sanic.
+- `Model.bulk_update(objects)` saves the changed columns of many stored instances with the same batched statements, in one transaction (no hooks). `DatabaseEngine.execute_many(sql, param_sets)` runs a statement for many parameter sets (`executemany`).
 - **Connection pool settings:** `create_engine(url, pool_size=, pool_min_size=, pool_recycle=, connect_timeout=, connect_args=)` configure the asyncpg / aiomysql pools; `connect_args` passes any other driver option (also to `aiosqlite.connect()`). SQLite accepts and ignores the pool options.
 - **Read replicas:** `create_engine(url, replicas=[...])` sends `SELECT` statements outside transactions to the replicas in turn, and everything else to the primary.
   - With `sticky=True` (the default), a task's reads go to the primary once it has written, so a request reads its own writes. `with engine.primary():` forces the primary for a block, and migrations always use it.
