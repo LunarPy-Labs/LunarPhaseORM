@@ -116,6 +116,13 @@ Measured with `benchmarks/orm_benchmark.py`; see [BENCHMARK.md](BENCHMARK.md) fo
   - A failed commit is answered by the app's error handling, so a handler registered for the exception can choose the status. Sanic would otherwise only log errors from response middleware and send the original response.
   - The engine is connected and disconnected with the server, in every worker.
 - `get_or_404(Model, pk)` for FastAPI, Litestar and Sanic.
+- **Model hooks:** `before_save` / `after_save`, `before_create` / `after_create`, `before_update` / `after_update`, `before_delete` / `after_delete` and `before_restore` / `after_restore`, as plain or `async` methods on a model.
+  - An exception in a hook stops the operation. When a model defines an `after_*` hook, the write and its hooks run in one transaction (a savepoint inside an existing one), and the instance is restored when it rolls back.
+  - `UnitOfWork.commit()` runs the hooks inside its own transaction. `bulk_create()`, `query.update()` and `query.delete()` run no hooks.
+- **Soft deletes:** models that inherit from `SoftDeletes` get a nullable `deleted_at` column. `delete()` sets it instead of removing the row, and every query of the model leaves such rows out (also subqueries and relations).
+  - `with_trashed()` / `only_trashed()` on the model or on any query; `restore()` and `force_delete()` on instances and queries; the `trashed` property.
+  - `query.delete()` soft-deletes and `query.update()` skips deleted rows.
+  - `to_pydantic("create")` / `("update")` leave `deleted_at` out unless it is named in `include=`.
 - **Savepoints:** a nested `engine.transaction()` runs as `SAVEPOINT` / `RELEASE SAVEPOINT`, and an exception inside it runs `ROLLBACK TO SAVEPOINT`, on SQLite, PostgreSQL and MySQL.
   - A failed statement inside a nested block (for example a duplicate key) can be caught and the outer transaction continued, also on PostgreSQL, which otherwise refuses every statement after an error.
   - Tasks started inside a transaction share it. When a nested block fails after another task wrote inside it, or while another task's nested block is still open, rolling back to the savepoint would undo that task's work as well. The whole transaction is then rolled back with a `RuntimeError` instead.
@@ -160,6 +167,7 @@ Measured with `benchmarks/orm_benchmark.py`; see [BENCHMARK.md](BENCHMARK.md) fo
 
 ### Fixed
 
+- A model inheriting from an abstract base (`__abstract__ = True`) and declaring its own primary key also got the automatic `id` key from the base, so migrations generated a table with two primary keys, which every database rejects. Abstract bases no longer get an automatic `id`, and a declared key replaces an inherited automatic one.
 - On MySQL, a string default containing a backslash was written without escaping it, so the column's default differed from the model's (MySQL treats `\` as an escape character in string literals).
 - `UnitOfWork.commit()` stopped tracking loaded instances although they stayed in the identity map. A change made after a commit inside `async with uow.begin():` was therefore silently lost when the block ended. Instances now stay tracked after `commit()` and `rollback()`, and instances inserted by a commit are tracked too.
 - A JSON `null` behaved like a regular value on PostgreSQL and MySQL. It is now SQL NULL on every database, like a missing key and like SQLite already did. Before the fix:

@@ -27,7 +27,7 @@ from lunarphase.core.ast import (
     Subquery,
     as_operand,
 )
-from lunarphase.core.fields import FieldDescriptor, FloatField, IntegerField, PrimaryKeyField
+from lunarphase.core.fields import FieldDescriptor, FloatField, IntegerField, PrimaryKeyField, _utc_now
 from lunarphase.core.relations import attach_siblings
 from lunarphase.core.uow import current_unit_of_work
 from lunarphase.db.engine import get_engine
@@ -255,6 +255,7 @@ class QueryBuilder(Generic[T]):
         self._sibling_loading = True
         self._ctes: List["CTE"] = []
         self._from_cte: Optional["CTE"] = None
+        self._trashed = "without"  # soft-deleted rows: "without", "with" or "only"
 
     def _clone(self) -> "QueryBuilder[T]":
         clone = self.__class__.__new__(self.__class__)
@@ -460,6 +461,37 @@ class QueryBuilder(Generic[T]):
         q = self._clone()
         q._sibling_loading = bool(enabled)
         return q
+
+    # Soft deletes -----------------------------------------------------
+    def _soft_delete_column(self, action: str) -> str:
+        column = getattr(self.model_cls, "_soft_delete_column", None)
+        if column is None:
+            raise TypeError(f"{action}(): {self.model_cls.__name__} does not use soft deletes (see SoftDeletes)")
+        return column
+
+    def with_trashed(self) -> "QueryBuilder[T]":
+        """Include soft-deleted rows."""
+        self._soft_delete_column("with_trashed")
+        q = self._clone()
+        q._trashed = "with"
+        return q
+
+    def only_trashed(self) -> "QueryBuilder[T]":
+        """Only soft-deleted rows."""
+        self._soft_delete_column("only_trashed")
+        q = self._clone()
+        q._trashed = "only"
+        return q
+
+    def _effective_where(self) -> Optional[Condition]:
+        """``where()`` conditions plus the soft delete scope."""
+        column = getattr(self.model_cls, "_soft_delete_column", None)
+        # A query over a CTE reads rows its own (scoped) query selected.
+        if column is None or self._trashed == "with" or self._from_cte is not None:
+            return self._where
+        ref = ColumnRef(column, self.table_name, self.model_cls._fields.get(column))
+        scope = BinaryOp(ref, "IS" if self._trashed == "without" else "IS NOT", Literal(None))
+        return scope if self._where is None else BooleanOp("AND", [self._where, scope])
 
     def with_relations(self, *relations: str) -> "QueryBuilder[T]":
         for name in relations:
@@ -741,8 +773,9 @@ class QueryBuilder(Generic[T]):
         for jtype, jtable, on in self._joins:
             on_sql = on if isinstance(on, str) else self._sql_condition(on, ctx)
             sql += f" {jtype} JOIN {jtable} ON {on_sql}"
-        if self._where is not None:
-            sql += " WHERE " + self._sql_condition(self._where, ctx)
+        where = self._effective_where()
+        if where is not None:
+            sql += " WHERE " + self._sql_condition(where, ctx)
         if self._group_bys:
             sql += " GROUP BY " + ", ".join(self._sql_order_item(g, ctx) for g in self._group_bys)
         if self._having is not None:
@@ -951,18 +984,44 @@ class QueryBuilder(Generic[T]):
                 raise ValueError(f"{self.model_cls.__name__} has no field {name!r}")
             assignments.append(f"{name} = {self._sql_operand(as_operand(value), ctx, field)}")
         sql = f"UPDATE {self.table_name} SET {', '.join(assignments)}"
-        if self._where is not None:
-            sql += " WHERE " + self._sql_condition(self._where, ctx)
+        where = self._effective_where()
+        if where is not None:
+            sql += " WHERE " + self._sql_condition(where, ctx)
         return _rowcount(await engine.execute(sql, tuple(ctx.params)))
 
     async def delete(self) -> int:
-        """``DELETE`` every matching row and return how many rows were removed."""
+        """``DELETE`` every matching row and return how many rows were removed.
+
+        On SoftDeletes models this sets ``deleted_at`` instead (see ``force_delete()``).
+        Model hooks do not run.
+        """
         self._ensure_plain("delete")
+        column = getattr(self.model_cls, "_soft_delete_column", None)
+        if column is not None:
+            return await self.update(**{column: _utc_now()})
+        return await self._delete_rows()
+
+    async def force_delete(self) -> int:
+        """``DELETE`` the matching rows of a SoftDeletes model for good.
+
+        Soft-deleted rows are left out unless ``with_trashed()`` / ``only_trashed()`` is used.
+        """
+        self._soft_delete_column("force_delete")
+        self._ensure_plain("force_delete")
+        return await self._delete_rows()
+
+    async def restore(self) -> int:
+        """Clear ``deleted_at`` on the matching soft-deleted rows; returns how many."""
+        column = self._soft_delete_column("restore")
+        return await self.only_trashed().update(**{column: None})
+
+    async def _delete_rows(self) -> int:
         engine = get_engine()
         ctx = _Ctx(engine.dialect)
         sql = f"DELETE FROM {self.table_name}"
-        if self._where is not None:
-            sql += " WHERE " + self._sql_condition(self._where, ctx)
+        where = self._effective_where()
+        if where is not None:
+            sql += " WHERE " + self._sql_condition(where, ctx)
         return _rowcount(await engine.execute(sql, tuple(ctx.params)))
 
 

@@ -11,6 +11,7 @@ from lunarphase import (
     # Core Base Model
     Model,
     ModelBase,
+    SoftDeletes,
     
     # Field Descriptors
     PrimaryKeyField,
@@ -137,6 +138,26 @@ await user.save()  # Executes: UPDATE users SET age = 26 WHERE id = 1;
 # --- DELETE ---
 user = await User.where(id=1).first()
 await user.delete()  # Executes: DELETE FROM users WHERE id = 1;
+
+# --- HOOKS (plain or async methods) ---
+class Article(Model):
+    title = StringField()
+    slug = StringField()
+
+    def before_save(self):           # also before_create / before_update / before_delete
+        self.slug = slugify(self.title)
+
+    async def after_create(self):    # after_* hooks run in the write's transaction
+        await AuditLog.create(article_id=self.id)
+
+# --- SOFT DELETES ---
+class Post(SoftDeletes):             # adds a nullable deleted_at column
+    title = StringField()
+
+await post.delete()                  # sets deleted_at; Post queries leave the row out
+await Post.with_trashed().all()      # or .only_trashed()
+await post.restore()
+await post.force_delete()            # DELETE for good
 ```
 
 ---

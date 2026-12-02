@@ -4,7 +4,7 @@ LunarPhaseORM: Smart, Async-Native, High-Performance Python & Rust Object-Relati
 
 from __future__ import annotations
 
-from lunarphase.core.model import Model, ModelBase
+from lunarphase.core.model import Model, ModelBase, SoftDeletes
 from lunarphase.core.fields import (
     FieldDescriptor,
     PrimaryKeyField,
@@ -31,6 +31,7 @@ __version__ = "0.2.0"
 __all__ = [
     "Model",
     "ModelBase",
+    "SoftDeletes",
     "FieldDescriptor",
     "PrimaryKeyField",
     "ForeignKeyField",

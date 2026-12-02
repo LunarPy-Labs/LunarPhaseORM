@@ -1,10 +1,17 @@
 import copy
 import json
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Any, Optional
 
 from lunarphase.core.ast import ASTNode, ColumnRef, Comparable, JSONPath
+
+
+def _utc_now() -> datetime:
+    """The current UTC time without time zone or microseconds, so it is stored
+    the same way on every database (soft deletes use it)."""
+    return datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
+
 
 # Defaults of these types are deep-copied per instance so instances never share
 # (and silently mutate) the same container.
@@ -24,6 +31,8 @@ class FieldDescriptor(Comparable):
     #: Values of this field are immutable (int, str, ...), so a snapshot can
     #: hold a reference instead of a deep copy.
     _snapshot_by_ref = False
+    #: The ``id`` key a model gets when it declares none.
+    _auto_primary_key = False
 
     def __init__(
         self,

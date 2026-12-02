@@ -1,17 +1,20 @@
 from __future__ import annotations
 
 import copy
+import inspect
 import keyword
 import sqlite3
 import weakref
 from functools import lru_cache
 from itertools import repeat
-from typing import Any, Awaitable, Callable, Dict, Iterable, List, Optional, Tuple, Type, TypeVar, Union, cast
+from typing import (
+    Any, Awaitable, Callable, Dict, FrozenSet, Iterable, List, Optional, Tuple, Type, TypeVar, Union, cast,
+)
 
 from lunarphase._rust import rust_attr
-from lunarphase.core.fields import FieldDescriptor, Index, JSONField, PrimaryKeyField
+from lunarphase.core.fields import DateTimeField, FieldDescriptor, Index, JSONField, PrimaryKeyField, _utc_now
 from lunarphase.core.relations import _SiblingGroup, attach_siblings
-from lunarphase.core.uow import current_unit_of_work
+from lunarphase.core.uow import _in_atomic_commit, current_unit_of_work
 from lunarphase.db.engine import DatabaseEngine, get_engine
 from lunarphase.query.builder import QueryBuilder
 
@@ -41,6 +44,24 @@ _MISSING = _Missing()
 _IMMUTABLE_TYPES = frozenset({type(None), bool, int, float, complex, str, bytes, _Missing})
 _MISSING_FOREVER = repeat(_MISSING)  # dict.get default for map() over field names
 _RESERVED_NAMES = frozenset({"_snapshot", "_persisted", "_relation_cache", "_sibling_group"})
+
+#: Lifecycle hooks a model can define (plain or ``async`` methods without arguments).
+HOOK_NAMES = (
+    "before_save", "after_save", "before_create", "after_create", "before_update", "after_update",
+    "before_delete", "after_delete", "before_restore", "after_restore",
+)
+_AFTER_CREATE = frozenset({"after_create", "after_save"})
+_AFTER_UPDATE = frozenset({"after_update", "after_save"})
+_AFTER_DELETE = frozenset({"after_delete"})
+_AFTER_RESTORE = frozenset({"after_restore"})
+
+
+_F = TypeVar("_F", bound=Callable[..., Any])
+
+
+def _default_hook(func: _F) -> _F:
+    func._lunarphase_default_hook = True  # type: ignore[attr-defined]
+    return func
 
 
 def _snap(value: Any) -> Any:
@@ -185,14 +206,17 @@ class ModelBase(type):
         is_root = not any(isinstance(base, ModelBase) for base in bases)
         is_abstract = bool(attrs.get("__abstract__", False))
         own_fields = {k: v for k, v in attrs.items() if isinstance(v, FieldDescriptor)}
+        declares_pk = any(v.primary_key for v in own_fields.values())
 
         # Inherited fields; earlier bases win, like normal attribute lookup.
-        # Names redefined in this class body (as a field or not) are skipped.
+        # Names redefined in this class body (as a field or not) are skipped,
+        # and so is an automatic "id" when this class declares its own key.
         inherited: Dict[str, FieldDescriptor] = {}
         for base in reversed(bases):
             for field_name, parent_field in getattr(base, "_fields", {}).items():
-                if field_name not in attrs:
-                    inherited[field_name] = parent_field
+                if field_name in attrs or (declares_pk and getattr(parent_field, "_auto_primary_key", False)):
+                    continue
+                inherited[field_name] = parent_field
 
         fields: Dict[str, FieldDescriptor] = {}
         # Each subclass gets its own copy of an inherited descriptor so the
@@ -218,12 +242,24 @@ class ModelBase(type):
         primary_key_name = own_pk or next((k for k, f in fields.items() if f.primary_key), None)
 
         # If no primary key is declared or inherited, add PrimaryKeyField 'id'
-        if primary_key_name is None and not is_root:
+        # (not on abstract bases: a subclass may declare its own key).
+        if primary_key_name is None and not is_root and not is_abstract:
             pk_field = PrimaryKeyField("id")
             pk_field.name = "id"
+            pk_field._auto_primary_key = True
             fields = {"id": pk_field, **fields}
             attrs["id"] = pk_field
             primary_key_name = "id"
+
+        soft_delete_column = attrs.get("_soft_delete_column") or next(
+            (getattr(base, "_soft_delete_column", None) for base in bases
+             if getattr(base, "_soft_delete_column", None)), None)
+        if soft_delete_column is not None:
+            column_field = fields.get(soft_delete_column)
+            if not isinstance(column_field, DateTimeField) or not column_field.nullable:
+                raise TypeError(f"{name}.{soft_delete_column}: soft deletes need a nullable DateTimeField")
+            fields[soft_delete_column] = fields.pop(soft_delete_column)  # last, like Laravel
+            attrs["_soft_delete_column"] = soft_delete_column
 
         attrs["_fields"] = fields
         attrs["_field_names"] = tuple(fields)
@@ -249,6 +285,10 @@ class ModelBase(type):
             field.owner_class = new_cls
         new_cls._hydrate_row = staticmethod(_build_hydrator(new_cls, fields))
         new_cls._row_hydrators = {}  # per class: column tuple -> generated hydrator
+        new_cls._hooks = frozenset(
+            hook for hook in HOOK_NAMES
+            if not getattr(getattr(new_cls, hook, None), "_lunarphase_default_hook", False)
+        )
 
         if not is_root and not is_abstract:
             ModelBase.registry.append(new_cls)
@@ -272,6 +312,9 @@ class Model(metaclass=ModelBase):
     _indexes: Tuple[Index, ...]  # from unique= / index= fields and __indexes__
     _hydrate_row: Callable[..., Any]  # generated per class by ModelBase
     _row_hydrators: Dict[Tuple[str, ...], Callable[..., Any]]
+    _hooks: FrozenSet[str]  # the lifecycle hooks this model defines
+    #: The column soft deletes set (``deleted_at`` on SoftDeletes models).
+    _soft_delete_column: Optional[str] = None
     __tablename__: str
     #: True once the row exists in the database (loaded, inserted or saved).
     _persisted: bool = False
@@ -508,6 +551,73 @@ class Model(metaclass=ModelBase):
         return instances
 
     # ------------------------------------------------------------------
+    # Lifecycle hooks: override any of these in a model, as plain or
+    # ``async`` methods. They run around save(), create(), delete() and
+    # restore() (not bulk_create(), query.update() or query.delete()).
+    # Raising in a hook stops the operation.
+    # ------------------------------------------------------------------
+    @_default_hook
+    def before_save(self) -> Any:
+        """Before every save(): inserts and updates."""
+
+    @_default_hook
+    def after_save(self) -> Any:
+        """After every save() that wrote the row."""
+
+    @_default_hook
+    def before_create(self) -> Any:
+        """Before the row is inserted (after before_save)."""
+
+    @_default_hook
+    def after_create(self) -> Any:
+        """After the row is inserted (before after_save)."""
+
+    @_default_hook
+    def before_update(self) -> Any:
+        """Before a changed row is updated (after before_save)."""
+
+    @_default_hook
+    def after_update(self) -> Any:
+        """After the row is updated (before after_save)."""
+
+    @_default_hook
+    def before_delete(self) -> Any:
+        """Before delete(), force_delete() and soft deletes."""
+
+    @_default_hook
+    def after_delete(self) -> Any:
+        """After delete(), force_delete() and soft deletes."""
+
+    @_default_hook
+    def before_restore(self) -> Any:
+        """Before a soft-deleted row is restored."""
+
+    @_default_hook
+    def after_restore(self) -> Any:
+        """After a soft-deleted row is restored."""
+
+    async def _call_hook(self, name: str) -> None:
+        if name in self._hooks:
+            result = getattr(self, name)()
+            if inspect.isawaitable(result):
+                await result
+
+    async def _atomically(self, engine: DatabaseEngine, after_hooks: FrozenSet[str],
+                          steps: Callable[[], Awaitable[bool]]) -> bool:
+        """Run ``steps`` (a write and its hooks) in one transaction when an
+        ``after_*`` hook could fail once the row is written; on failure the
+        instance is restored too."""
+        if self._hooks.isdisjoint(after_hooks) or _in_atomic_commit.get():
+            return await steps()
+        memento = self._memento()
+        try:
+            async with engine.transaction():
+                return await steps()
+        except BaseException:
+            self._restore(memento)
+            raise
+
+    # ------------------------------------------------------------------
     # Persistence
     # ------------------------------------------------------------------
     def _field_values(self) -> Dict[str, Any]:
@@ -530,11 +640,34 @@ class Model(metaclass=ModelBase):
         return pk_val
 
     async def save(self, engine: Optional[DatabaseEngine] = None) -> bool:
+        """Insert a new row or update the changed columns; returns whether SQL ran."""
         engine = engine or get_engine()
+        if self._hooks:
+            return await self._save_with_hooks(engine)
         if not self._persisted:
             await self._insert(engine)
             return True
         return await self._update(engine)
+
+    async def _save_with_hooks(self, engine: DatabaseEngine) -> bool:
+        creating = not self._persisted
+
+        async def steps() -> bool:
+            await self._call_hook("before_save")
+            if creating:
+                await self._call_hook("before_create")
+                await self._insert(engine)
+                await self._call_hook("after_create")
+            else:
+                if "before_update" in self._hooks and self.is_dirty:
+                    await self._call_hook("before_update")
+                if not await self._update(engine):
+                    return False  # nothing changed: no after_* hooks
+                await self._call_hook("after_update")
+            await self._call_hook("after_save")
+            return True
+
+        return await self._atomically(engine, _AFTER_CREATE if creating else _AFTER_UPDATE, steps)
 
     async def _insert(self, engine: DatabaseEngine) -> None:
         pk_name = self._primary_key_name
@@ -571,27 +704,114 @@ class Model(metaclass=ModelBase):
         return True
 
     async def delete(self, engine: Optional[DatabaseEngine] = None) -> bool:
+        """Delete the row (soft-delete it on SoftDeletes models); returns whether SQL ran."""
         if not self._persisted:
             return False
-        engine = engine or get_engine()
-        pk_val = self._pk_for_where()
-        await engine.execute(_delete_sql(self.__tablename__, self._primary_key_name), (pk_val,))
-        # A later save() inserts the row again.
-        self._persisted = False
-        return True
+        return await self._delete_row(engine or get_engine())
+
+    async def _delete_row(self, engine: DatabaseEngine) -> bool:
+        async def steps() -> bool:
+            await self._call_hook("before_delete")
+            await engine.execute(_delete_sql(self.__tablename__, self._primary_key_name), (self._pk_for_where(),))
+            self._persisted = False  # a later save() inserts the row again
+            await self._call_hook("after_delete")
+            return True
+
+        if not self._hooks:
+            return await steps()
+        return await self._atomically(engine, _AFTER_DELETE, steps)
+
+    async def _write_column(self, engine: DatabaseEngine, name: str, value: Any) -> None:
+        """``UPDATE`` one column of the stored row, leaving other unsaved changes unsaved."""
+        field = self._fields[name]
+        sql = _update_sql(self.__tablename__, (name,), self._primary_key_name)
+        await engine.execute(sql, (field.to_db(value, engine.dialect), self._pk_for_where()))
+        setattr(self, name, value)
+        index = self._field_names.index(name)
+        snapshot = list(self._snapshot)
+        snapshot[index] = _snap(value)
+        self._snapshot = tuple(snapshot)
 
     # ------------------------------------------------------------------
     # Unit of Work support
     # ------------------------------------------------------------------
-    def _memento(self) -> Tuple[bool, Tuple[Any, ...], Any]:
-        return (self._persisted, self._snapshot, self.__dict__.get(self._primary_key_name))
+    def _memento(self) -> Tuple[bool, Tuple[Any, ...], Tuple[Any, ...]]:
+        """In-memory state to put back when a transaction that wrote this instance rolls back."""
+        values = tuple(map(self.__dict__.get, self._field_names, _MISSING_FOREVER))
+        return (self._persisted, self._snapshot, values)
 
-    def _restore(self, memento: Tuple[bool, Tuple[Any, ...], Any]) -> None:
-        persisted, snapshot, pk_val = memento
+    def _restore(self, memento: Tuple[bool, Tuple[Any, ...], Tuple[Any, ...]]) -> None:
+        persisted, snapshot, values = memento
         self._persisted = persisted
-        setattr(self, self._primary_key_name, pk_val)
+        current = self.__dict__
+        for name, value in zip(self._field_names, values):
+            if value is _MISSING:
+                current.pop(name, None)
+            else:
+                current[name] = value
         self._snapshot = snapshot
 
     def __repr__(self) -> str:
         pk_name = self._primary_key_name
         return f"<{self.__class__.__name__} {pk_name}={getattr(self, pk_name, None)}>"
+
+
+class SoftDeletes(Model):
+    """Base for models whose rows are kept when deleted (like Laravel's ``SoftDeletes``).
+
+    ``delete()`` sets ``deleted_at`` (UTC) instead of removing the row, and
+    queries leave such rows out unless ``with_trashed()`` / ``only_trashed()``
+    is used. ``restore()`` brings a row back; ``force_delete()`` removes it.
+    """
+
+    __abstract__ = True
+    _soft_delete_column = "deleted_at"
+    deleted_at = DateTimeField()
+
+    @property
+    def trashed(self) -> bool:
+        """Whether the row is soft-deleted."""
+        return self.__dict__.get("deleted_at") is not None
+
+    @classmethod
+    def with_trashed(cls: Type[M]) -> QueryBuilder[M]:
+        """A query that includes soft-deleted rows."""
+        return QueryBuilder(cls).with_trashed()
+
+    @classmethod
+    def only_trashed(cls: Type[M]) -> QueryBuilder[M]:
+        """A query for soft-deleted rows only."""
+        return QueryBuilder(cls).only_trashed()
+
+    async def _delete_row(self, engine: DatabaseEngine) -> bool:
+        async def steps() -> bool:
+            await self._call_hook("before_delete")
+            await self._write_column(engine, "deleted_at", _utc_now())
+            await self._call_hook("after_delete")
+            return True
+
+        if not self._hooks:
+            return await steps()
+        return await self._atomically(engine, _AFTER_DELETE, steps)
+
+    async def force_delete(self, engine: Optional[DatabaseEngine] = None) -> bool:
+        """Remove the row for good (runs the delete hooks)."""
+        if not self._persisted:
+            return False
+        return await Model._delete_row(self, engine or get_engine())
+
+    async def restore(self, engine: Optional[DatabaseEngine] = None) -> bool:
+        """Clear ``deleted_at``; returns False when the row is not soft-deleted."""
+        if not self._persisted or not self.trashed:
+            return False
+        engine = engine or get_engine()
+
+        async def steps() -> bool:
+            await self._call_hook("before_restore")
+            await self._write_column(engine, "deleted_at", None)
+            await self._call_hook("after_restore")
+            return True
+
+        if not self._hooks:
+            return await steps()
+        return await self._atomically(engine, _AFTER_RESTORE, steps)

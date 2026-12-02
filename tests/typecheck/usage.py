@@ -15,6 +15,7 @@ from lunarphase import (
     IntegerField,
     Model,
     QueryBuilder,
+    SoftDeletes,
     StringField,
     UnitOfWork,
     create_engine,
@@ -29,6 +30,13 @@ class Post(Model):
     author_id = ForeignKeyField(Author, on_delete="CASCADE")
     title = StringField()
     views = IntegerField(default=0)
+
+
+class Comment(SoftDeletes):
+    body = StringField()
+
+    async def after_create(self) -> None:
+        pass
 
 
 async def usage() -> None:
@@ -52,6 +60,16 @@ async def usage() -> None:
     assert_type(await Post.bulk_create([{"author_id": 1, "title": "x"}]), List[Post])
     assert_type(await Post.raw("SELECT * FROM posts"), List[Post])
     assert_type(Post.where(id=1).union(Post.where(id=2)), CompoundQuery[Post])
+
+    assert_type(Comment.with_trashed(), QueryBuilder[Comment])
+    assert_type(await Comment.only_trashed().all(), List[Comment])
+    comment = await Comment.create(body="hi")
+    assert_type(comment.trashed, bool)
+    assert_type(await comment.restore(), bool)
+    assert_type(await Comment.where(id=1).force_delete(), int)
+
+    async with engine.transaction(savepoint=False):
+        pass
 
     async with UnitOfWork().begin() as uow:
         assert_type(uow, UnitOfWork)

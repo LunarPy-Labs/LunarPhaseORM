@@ -162,6 +162,84 @@ article = Article.hydrate(raw_row)
 print(article.title)  # "Hydrated Article"
 ```
 
+### Lifecycle Hooks
+
+Define any of these methods on a model to run code around its writes. They take no arguments and may be plain or `async`:
+
+| Hook | Runs |
+|---|---|
+| `before_save` / `after_save` | around every `save()` and `create()`: inserts and updates |
+| `before_create` / `after_create` | around the `INSERT` (inside the save hooks) |
+| `before_update` / `after_update` | around the `UPDATE` of a changed row (inside the save hooks) |
+| `before_delete` / `after_delete` | around `delete()`, including soft deletes and `force_delete()` |
+| `before_restore` / `after_restore` | around `restore()` of a soft-deleted row |
+
+```python
+from datetime import datetime, timezone
+
+class Article(Model):
+    title = StringField(nullable=False)
+    slug = StringField()
+    updated_at = DateTimeField()
+
+    def before_save(self):
+        self.slug = slugify(self.title)  # values set here are written with the row
+        self.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+
+    async def after_create(self):
+        await AuditLog.create(action="created", article_id=self.id)
+
+    def before_delete(self):
+        if self.title == "Home":
+            raise PermissionError("the home page cannot be deleted")  # stops the delete
+```
+
+- The order on insert is `before_save`, `before_create`, `INSERT`, `after_create`, `after_save`, and on update `before_save`, `before_update`, `UPDATE`, `after_update`, `after_save`.
+- `save()` on an unchanged instance runs `before_save` only. If that hook changes a field, the change is written and the update hooks run.
+- **An exception in a hook stops the operation.** When a model defines an `after_*` hook, the write and its hooks run in one transaction (a savepoint inside an existing transaction), so an exception in `after_create` also rolls the `INSERT` back and leaves the instance as it was before `save()`. Models with only `before_*` hooks need no transaction.
+- `UnitOfWork.commit()` runs the hooks of every object it writes inside its own transaction.
+- `bulk_create()`, `query.update()` and `query.delete()` do not load instances and run no hooks.
+
+### Soft Deletes
+
+Inherit from `SoftDeletes` instead of `Model` to keep deleted rows, like Laravel's `SoftDeletes`. The model gets a nullable `deleted_at` column (`DateTimeField`), created last by migrations:
+
+```python
+from lunarphase import SoftDeletes
+
+class Post(SoftDeletes):
+    title = StringField(nullable=False)
+
+await post.delete()                  # UPDATE posts SET deleted_at = <now, UTC> WHERE id = ?
+post.trashed                         # True
+await Post.all()                     # leaves deleted rows out: ... WHERE posts.deleted_at IS NULL
+await Post.with_trashed().all()      # every row
+await Post.only_trashed().count()    # deleted rows only
+await post.restore()                 # deleted_at = NULL again
+await post.force_delete()            # DELETE FROM posts WHERE id = ?
+```
+
+- Every query of the model leaves deleted rows out: `all()`, `first()`, `count()`, `exists()`, aggregates, `values()`, `paginate()`, subqueries and relations. `with_trashed()` and `only_trashed()` work on any query: `Post.where(...).with_trashed()`. The condition is added with `AND` after your conditions (so `or_where()` cannot reach deleted rows) and names the table, so joins with other soft-deleting tables work.
+- `query.delete()` soft-deletes the matching rows, `query.force_delete()` removes them, and `query.restore()` restores the matching deleted rows. `query.update()` changes rows that are not deleted, unless `with_trashed()` is used.
+- `delete()` and `restore()` write only `deleted_at`; other unsaved changes stay unsaved. `deleted_at` is the current UTC time without time zone or microseconds.
+- A `HasMany` relation to a soft-deleting model skips its deleted rows, and a `BelongsTo` relation to a deleted row is `None`.
+- `Model.raw()` runs your SQL unchanged, and a query over a CTE (`from_cte()`) reads the rows the CTE's own query selected.
+- A unique index also covers deleted rows, so a new row cannot reuse the value of a deleted one.
+- To index the column, redefine it: `deleted_at = DateTimeField(index=True)`.
+
+### Abstract Base Models
+
+A base class with `__abstract__ = True` has no table; its fields are copied to every subclass. An abstract base gets no automatic `id`, so a subclass can declare its own primary key:
+
+```python
+class Timestamped(Model):
+    __abstract__ = True
+    created_at = DateTimeField()
+
+class Tag(Timestamped):
+    code = StringField(primary_key=True)  # the only primary key
+```
+
 ---
 
 ## 4. AST Operator Overloading Syntax
@@ -247,4 +325,5 @@ await author.save()
 - `StringField` columns are `VARCHAR(255)`, so the schema rejects longer strings, which MySQL and PostgreSQL would also reject.
 - `include=` / `exclude=` select fields: `Author.to_pydantic(name="AuthorPublic", include=["id", "name"])`. Pass `name=` when you create more than one schema per mode, so the names in your OpenAPI document stay unique. The default names are `Author`, `AuthorCreate` and `AuthorUpdate`.
 - Relations (`HasMany`, `BelongsTo`, ...) are not included.
+- On `SoftDeletes` models, `deleted_at` appears only in `"read"` schemas unless you name it in `include=`, so clients cannot delete or restore rows by sending it.
 - Calling `to_pydantic()` again with the same arguments returns the same class.

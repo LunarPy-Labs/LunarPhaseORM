@@ -9,6 +9,11 @@ _current_uow: "contextvars.ContextVar[Optional[UnitOfWork]]" = contextvars.Conte
 )
 
 
+#: True while UnitOfWork.commit() writes: its transaction already makes each
+#: write and its model hooks atomic, so they need no savepoint of their own.
+_in_atomic_commit: "contextvars.ContextVar[bool]" = contextvars.ContextVar("lunarphase_atomic_commit", default=False)
+
+
 def current_unit_of_work() -> Optional["UnitOfWork"]:
     """The UnitOfWork whose ``begin()`` block the current task is running in."""
     return _current_uow.get()
@@ -161,6 +166,7 @@ class UnitOfWork:
             return
 
         mementos = [(obj, obj._memento()) for obj in (*new, *dirty, *deleted)]
+        token = _in_atomic_commit.set(True)
         try:
             async with engine.transaction():
                 for obj in new:
@@ -175,6 +181,8 @@ class UnitOfWork:
             for obj, memento in mementos:
                 obj._restore(memento)
             raise
+        finally:
+            _in_atomic_commit.reset(token)
 
         for obj in new:
             self.identity_map.register(obj)

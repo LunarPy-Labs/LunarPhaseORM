@@ -12,6 +12,10 @@ Three modes cover the usual API shapes:
   only the fields the client sent. An explicit ``null`` is accepted only for
   nullable fields.
 
+The ``deleted_at`` column of SoftDeletes models is left out of "create" and
+"update" schemas unless named in ``include=``: clients delete and restore
+through your endpoints, not by sending the column.
+
 Schemas are cached per model and arguments, so repeated calls return the
 same class (one schema in the OpenAPI document, not duplicates).
 """
@@ -143,11 +147,13 @@ def model_schema(
     if schema is not None:
         return schema
 
+    hidden = getattr(model, "_soft_delete_column", None) if mode != "read" and not include_names else None
     definitions = {
         field_name: _definition(field, mode)
         for field_name, field in model._fields.items()
         if (include_names is None or field_name in include_names)
         and field_name not in exclude_names
+        and field_name != hidden
         and _included(field, mode)
     }
     schema = pydantic.create_model(  # type: ignore[call-overload]  # field definitions built dynamically

@@ -15,6 +15,7 @@ from lunarphase import (  # noqa: E402
     IntegerField,
     JSONField,
     Model,
+    SoftDeletes,
     StringField,
     create_engine,
 )
@@ -37,6 +38,11 @@ class PdPost(Model):
     __tablename__ = "pd_posts"
     title = StringField(nullable=False)
     author_id = IntegerField()
+
+
+class PdNote(SoftDeletes):
+    __tablename__ = "pd_notes"
+    body = StringField()
 
 
 class PdCountry(Model):
@@ -162,3 +168,11 @@ def test_field_name_cannot_hide_to_pydantic():
         class PdBad(Model):
             __tablename__ = "pd_bad"
             to_pydantic = StringField()
+
+
+def test_soft_delete_column_only_in_read_schemas():
+    assert "deleted_at" in properties(PdNote.to_pydantic())
+    assert set(properties(PdNote.to_pydantic("create"))) == {"body"}
+    assert set(properties(PdNote.to_pydantic("update"))) == {"body"}
+    restore = PdNote.to_pydantic("update", name="PdNoteRestore", include=["deleted_at"])
+    assert set(properties(restore)) == {"deleted_at"}
