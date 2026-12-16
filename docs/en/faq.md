@@ -73,7 +73,7 @@ Answers to common questions, then the error messages people meet most often, wit
 
 ??? question "Is LunarPhaseORM ready for production?"
 
-    It is tested on all three databases on every change, and the version is still below 1.0: minor versions (0.x.0) may contain breaking changes, which the [changelog](https://github.com/LunarPy-Labs/LunarPhaseORM/blob/main/CHANGELOG.md) lists with upgrade steps. Pin the version in your requirements, and read the changelog before upgrading. [Chapter 10](tutorial/10-production.md) has a checklist for going live.
+    Version 1.0 is the first stable release. It follows semantic versioning: breaking changes only come with a new major version, and the [changelog](https://github.com/LunarPy-Labs/LunarPhaseORM/blob/main/CHANGELOG.md) lists them with upgrade steps. The test suite runs on all three databases on every change. Pin the major version in your requirements (`lunarphase-orm>=1,<2`), and read the changelog before upgrading. [Chapter 10](tutorial/10-production.md) has a checklist for going live.
 
 ??? question "Is it fast?"
 

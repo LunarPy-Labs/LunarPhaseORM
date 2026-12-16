@@ -8,13 +8,15 @@ Effort: **S** about a day, **M** a few days, **L** a week or more.
 
 ## 0. Before the next release
 
-- [ ] Push `feat/phase8-integrations`, then `feat/phase9-v1.0`, each as its own pull request.
-- [ ] Watch the CI jobs that have never run on GitHub: `integrations`, `typecheck` and `benchmarks`.
-- [ ] Bump the version to 0.3.0 (`pyproject.toml`, `Cargo.toml`, `lunarphase/__init__.py`, CHANGELOG heading).
-- [ ] Delete the `PYPI_API_TOKEN` secret; publishing uses the trusted publisher now. Watch its first run.
-- [ ] Do not run the "Publish to PyPI" workflow by hand while `main` is still 0.2.0.
-- [ ] Decide whether 0.3.0 still supports Python 3.9 (end of life since October 2025; see 11.5).
-- [ ] Before announcing 0.3.0: `SECURITY.md` and the dependency audits from 11.5, about half a day.
+Decided on 2026-12-16: phases 7, 8 and 9 are released together as **1.0.0**, with the deprecated Rust classes removed and Python 3.9 still supported.
+
+- [x] Bump the version to 1.0.0 (`pyproject.toml`, `Cargo.toml`, `Cargo.lock`, `lunarphase/__init__.py`, CHANGELOG heading).
+- [x] Push `feat/phase8-integrations` and `feat/phase9-v1.0`.
+- [ ] Open the pull request(s) to `main` and watch the CI jobs that have never run on GitHub: `integrations`, `typecheck`, `benchmarks` and `docs`, plus the packaging check of the publish workflow.
+- [ ] Merge, then create the GitHub release `v1.0.0` on `main`: it runs the publish workflow, the first run with trusted publishing. Watch it.
+- [ ] Delete the `PYPI_API_TOKEN` secret; publishing uses the trusted publisher now.
+- [ ] After the release: `SECURITY.md` and the dependency audits from 11.5, about half a day.
+- **Semver from now on:** breaking changes need 2.0. Items below that say "before 1.0" now mean: make it opt-in or warn first in 1.x, and change the default in 2.0.
 
 ---
 
@@ -147,7 +149,7 @@ Effort: **S** about a day, **M** a few days, **L** a week or more.
 
 ## 6. Strategic decision: the role of Rust
 
-- **Measured facts:** the Rust classes did not speed up the hot paths, because crossing the FFI boundary cost more than the work (BENCHMARK.md, section 3). Only `SchemaDiffEngine` is still used, and it has a Python twin (`migrations/diff.py: diff_table`). `StateTracker`, `QueryCompiler` and `BatchAggregator` are deprecated for removal in 1.0.0.
+- **Measured facts:** the Rust classes did not speed up the hot paths, because crossing the FFI boundary cost more than the work (BENCHMARK.md, section 3). Only `SchemaDiffEngine` is still used, and it has a Python twin (`migrations/diff.py: diff_table`). `StateTracker`, `QueryCompiler` and `BatchAggregator` were removed in 1.0.0.
 - **Options:**
   - **A. Keep as is.** Wheels per platform, built with maturin.
   - **B. Pure-Python package; Rust as an optional extra.** It installs anywhere without a compiler (Alpine/musl, Windows ARM, PyPy), and releases avoid the manylinux and runner problems seen in 0.2.0. Needs a pure-Python build backend for the main package and a separate package for the extension.

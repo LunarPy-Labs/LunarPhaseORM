@@ -69,9 +69,9 @@ The speed-up is about 11× on in-memory SQLite. Against a networked database the
 
 Measured findings that changed the design:
 
-- **`StateTracker`.** Per instance, it used more memory than the pure-Python tracker (911 vs 587 bytes), and reads and writes were slower, because each one crossed the FFI boundary. `Model` no longer uses it; it is deprecated and will be removed in 1.0.0.
-- **`QueryCompiler`.** Building a single `INSERT` statement took about 0.89 µs in Rust versus 0.29 µs in Python. Converting the arguments across the FFI boundary costs more than the work itself. INSERT/UPDATE/DELETE statements are now built in Python and cached. Deprecated; removed in 1.0.0.
-- **`BatchAggregator`.** Deduplicating 100,000 integer keys took 1.27 ms, against 1.16 ms for Python's built-in `set()`, which is also implemented in C. It is not used at runtime. Deprecated; removed in 1.0.0.
+- **`StateTracker`.** Per instance, it used more memory than the pure-Python tracker (911 vs 587 bytes), and reads and writes were slower, because each one crossed the FFI boundary. `Model` stopped using it, and 1.0.0 removed it.
+- **`QueryCompiler`.** Building a single `INSERT` statement took about 0.89 µs in Rust versus 0.29 µs in Python. Converting the arguments across the FFI boundary costs more than the work itself. INSERT/UPDATE/DELETE statements are now built in Python and cached. Removed in 1.0.0.
+- **`BatchAggregator`.** Deduplicating 100,000 integer keys took 1.27 ms, against 1.16 ms for Python's built-in `set()`, which is also implemented in C. It was not used at runtime. Removed in 1.0.0.
 - **`SchemaDiffEngine`.** Still used for migration diffs. It is not on a hot path.
 
 **Retracted figures.** Earlier versions of this document claimed 86% lower memory for `StateTracker` and a 38.8× speed-up for `BatchAggregator`. Both are withdrawn:
@@ -86,7 +86,7 @@ Measured findings that changed the design:
 
 Measured on the machine above with CPython 3.13.11:
 
-| Workload | aiosqlite (no ORM) 0.22.1 | LunarPhaseORM 0.2.0+ | SQLAlchemy 2.1.9 | Tortoise ORM 1.1.9 |
+| Workload | aiosqlite (no ORM) 0.22.1 | LunarPhaseORM 1.0.0 | SQLAlchemy 2.1.9 | Tortoise ORM 1.1.9 |
 |---|---:|---:|---:|---:|
 | Insert 1000 rows one by one, in one transaction | 28.6 ms | **35.1 ms** | 203.8 ms | 43.6 ms |
 | Insert 1000 rows with one bulk call | 1.2 ms | **5.1 ms** | 9.3 ms | 6.4 ms |

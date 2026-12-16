@@ -17,7 +17,6 @@ from unittest.mock import patch
 import pytest
 import pytest_asyncio
 
-import lunarphase.core.state as state_module
 import lunarphase.migrations.diff as diff_module
 from lunarphase import (
     BelongsTo,
@@ -36,7 +35,6 @@ from lunarphase import (
     set_engine,
 )
 from lunarphase.cli.main import run_cli
-from lunarphase.core.state import _PyStateTracker as PyStateTracker
 from lunarphase.db.engine import MySQLEngine, PostgresEngine, SQLiteEngine, _to_mysql_paramstyle
 from lunarphase.migrations.diff import MigrationDiff
 from lunarphase.migrations.schema import SchemaExtractor
@@ -132,10 +130,6 @@ SCHEMA = [
     "CREATE TABLE rg_tags (code VARCHAR(50) PRIMARY KEY, label VARCHAR(255))",
     "CREATE TABLE rg_events (id INTEGER PRIMARY KEY AUTOINCREMENT, meta JSON, active BOOLEAN, at DATETIME)",
 ]
-
-TRACKERS = [pytest.param(PyStateTracker, id="python")]
-if state_module._RustStateTracker is not None:
-    TRACKERS.append(pytest.param(state_module._RustStateTracker, id="rust"))
 
 DIFF_MODES = [pytest.param(False, id="python")]
 if diff_module.RustSchemaDiffEngine is not None:
@@ -323,52 +317,30 @@ async def test_field_type_conversion_roundtrip(engine):
 
 
 # ---------------------------------------------------------------------------
-# Critical 6: dirty tracking (Rust and Python must agree)
+# Critical 6: dirty tracking
 # ---------------------------------------------------------------------------
 
-@pytest.mark.filterwarnings("ignore:StateTracker is deprecated:DeprecationWarning")
-@pytest.mark.parametrize("tracker_cls", TRACKERS)
-def test_tracker_detects_mutation_and_type_change(tracker_cls):
-    t = tracker_cls()
-    t.set_initial_state({"meta": {"k": 1}, "n": 26, "s": "x"})
-    assert not t.is_dirty()
+def test_dirty_tracking_detects_mutation_and_type_change():
+    event = RgEvent.hydrate({"id": 1, "meta": {"k": 1}, "active": True, "at": None})
+    assert not event.is_dirty
 
-    t.get_field("meta")["k"] = 2
-    assert t.dirty_fields() == ["meta"]
-    t.hydrate_snapshot()
-    assert not t.is_dirty()
+    event.meta["k"] = 2                       # in-place change of a JSON value
+    assert event.get_dirty_changes() == {"meta": {"k": 2}}
+    event.discard_changes()
+    assert event.meta == {"k": 1} and not event.is_dirty
 
-    t.set_field("n", "26")
-    assert t.dirty_fields() == ["n"]
-    t.set_field("n", 26)
-    assert not t.is_dirty()
-
-    t.set_field("new", 1)
-    assert t.dirty_fields() == ["new"]
+    post = RgPost.hydrate({"id": 1, "title": "t", "author_id": 26})
+    post.author_id = "26"                     # same text, different type
+    assert list(post.get_dirty_changes()) == ["author_id"]
+    post.author_id = 26
+    assert not post.is_dirty
 
 
-@pytest.mark.filterwarnings("ignore:StateTracker is deprecated:DeprecationWarning")
-@pytest.mark.parametrize("tracker_cls", TRACKERS)
-def test_tracker_snapshot_restore_revert_and_order(tracker_cls):
-    t = tracker_cls()
-    t.set_initial_state({"a": 1, "b": [1]})
-    saved = t.get_snapshot_dict()
-
-    t.set_field("a", 2)
-    t.hydrate_snapshot()
-    t.restore_snapshot(saved)
-    assert t.dirty_fields() == ["a"]
-    t.revert_changes()
-    assert t.get_field("a") == 1 and not t.is_dirty()
-
-    t.get_field("b").append(2)
-    t.revert_changes()
-    assert t.get_field("b") == [1]
-
-    t.set_initial_state({"z": 1, "a": 1, "m": 1})
-    for key in ("m", "a", "z"):
-        t.set_field(key, 2)
-    assert t.dirty_fields() == ["z", "a", "m"]  # declaration order, stable SQL
+def test_dirty_changes_follow_declaration_order():
+    post = RgPost.hydrate({"id": 1, "title": "t", "author_id": 1})
+    post.author_id = 2
+    post.title = "u"
+    assert list(post.get_dirty_changes()) == ["title", "author_id"]  # stable SQL
 
 
 # ---------------------------------------------------------------------------

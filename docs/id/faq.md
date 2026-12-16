@@ -73,7 +73,7 @@ Jawaban untuk pertanyaan yang sering muncul, lalu pesan error yang paling sering
 
 ??? question "Apakah LunarPhaseORM siap untuk production?"
 
-    LunarPhaseORM diuji di ketiga database pada setiap perubahan, dan versinya masih di bawah 1.0: versi minor (0.x.0) bisa berisi breaking change, yang dicantumkan di [changelog](https://github.com/LunarPy-Labs/LunarPhaseORM/blob/main/CHANGELOG.md) beserta langkah upgrade-nya. Kunci versinya di daftar requirements-mu, dan baca changelog sebelum upgrade. [Bab 10](tutorial/10-production.md) berisi checklist sebelum aplikasi dipakai pengguna sungguhan.
+    Versi 1.0 adalah rilis stabil pertama. Versinya mengikuti semantic versioning: breaking change hanya datang bersama versi mayor baru, dan [changelog](https://github.com/LunarPy-Labs/LunarPhaseORM/blob/main/CHANGELOG.md) mencantumkannya beserta langkah upgrade-nya. Test suite dijalankan di ketiga database pada setiap perubahan. Kunci versi mayornya di daftar requirements-mu (`lunarphase-orm>=1,<2`), dan baca changelog sebelum upgrade. [Bab 10](tutorial/10-production.md) berisi checklist sebelum aplikasi dipakai pengguna sungguhan.
 
 ??? question "Apakah LunarPhaseORM cepat?"
 

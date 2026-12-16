@@ -4,7 +4,25 @@ All notable changes to LunarPhaseORM are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). While the version is below 1.0, minor releases (0.x.0) may contain breaking changes.
 
-## [Unreleased]
+## [1.0.0] - 2026-12-16
+
+The first stable release. It brings roadmap phases 7 to 9: OR / NOT conditions, aggregates, bulk writes, subqueries, set operations, common table expressions and JSON paths with the same results on SQLite, PostgreSQL and MySQL; web framework integrations (FastAPI, Litestar, Sanic, Starlette) with a Unit of Work per request and Pydantic schemas; foreign keys, indexes and changed-column detection in migrations, with Laravel-style commands; many-to-many relations, nested eager loading and sibling loading against N+1 queries; hooks, soft deletes, savepoints, seeders and factories; connection pool settings and read replicas; type hints and SQL logging. Models are faster and lighter, and the documentation was rewritten as a bilingual (English and Indonesian) tutorial and guide.
+
+From 1.0.0 on, LunarPhaseORM follows semantic versioning: breaking changes only come with a new major version.
+
+### Upgrading from 0.2.0
+
+- `pydantic` is no longer installed with LunarPhaseORM. For `Model.to_pydantic()`, install the extra: `pip install "lunarphase-orm[pydantic]"` (the `fastapi` extra includes it).
+- The unused Rust classes `StateTracker`, `QueryCompiler` and `BatchAggregator`, the module `lunarphase.core.state` and the internal `instance._state` attribute are gone. Field values are plain attributes, and row columns that are not model fields are no longer kept on instances.
+- A field whose name hides a `Model` attribute, such as `first = StringField()`, raises `TypeError` when the model is defined. Rename the field.
+- `where(a and b)` and other uses of Python's `and`, `or` and `not` on conditions raise `TypeError`; one of the conditions used to be dropped silently. Use `&`, `|` and `~`.
+- `save()` and `delete()` on a stored object without a primary key value raise `ValueError`.
+- `lunarphase rollback` reverts the last **batch** (everything the last `migrate` applied). Pass `--step 1` to revert one migration, as before.
+- A nested `engine.transaction()` is a savepoint: when it raises, only its own changes are rolled back. Pass `savepoint=False` to join the outer transaction, as before.
+- On MySQL, `engine.execute()` and `query.update()` return the number of rows an `UPDATE` matched, as on SQLite and PostgreSQL.
+- On PostgreSQL and MySQL, a JSON `null` behaves like SQL `NULL` in queries, as on SQLite.
+- On PostgreSQL, new `JSONField` columns are `JSONB`. Existing `json` columns keep working; convert them only to use set operations on them.
+- `count()` on a query with `group_by()` or `distinct()` counts groups or distinct rows.
 
 ### Security
 
@@ -51,11 +69,6 @@ Measured with `benchmarks/orm_benchmark.py`; see [BENCHMARK.md](BENCHMARK.md) fo
 - A nested `engine.transaction()` is a savepoint. When the nested block raises, only its own changes are rolled back, and the outer transaction can go on if the exception is caught. It used to join the outer transaction, so those changes were committed with it. Pass `savepoint=False` for the old behaviour. `bulk_create()` and `UnitOfWork.commit()` called inside a transaction now leave no partial rows behind when they fail.
 - MySQL connections set the `FOUND_ROWS` client flag, so `engine.execute()` and `query.update()` return the number of rows an `UPDATE` matched, as on SQLite and PostgreSQL. MySQL previously counted only rows whose values changed.
 - Linux wheels target manylinux2014 (glibc 2.17). Since 0.1.3 the x86_64 wheel required glibc 2.34 or newer. Older distributions (Ubuntu 20.04, Debian 11, Amazon Linux 2, RHEL 8) therefore fell back to the source distribution and needed a Rust toolchain to install.
-
-### Deprecated
-
-- The Rust classes `StateTracker`, `QueryCompiler` and `BatchAggregator`, which the ORM no longer uses (see BENCHMARK.md), will be removed in 1.0.0. Creating one raises a `DeprecationWarning`.
-- For the same reason, `lunarphase.core.state` (`PyStateTracker`, `RustStateTracker`, `HAS_RUST_CORE`, `create_state_tracker`) and `RustQueryCompiler` / `HAS_RUST_COMPILER` in `lunarphase.core.model` and `lunarphase.query.builder` warn when used and will be removed in 1.0.0. `SchemaDiffEngine` stays.
 
 ### Added
 
@@ -199,7 +212,9 @@ Measured with `benchmarks/orm_benchmark.py`; see [BENCHMARK.md](BENCHMARK.md) fo
 
 ### Removed
 
-- The unused `pydantic` dependency.
+- The Rust classes `StateTracker`, `QueryCompiler` and `BatchAggregator`, which the ORM no longer used (see BENCHMARK.md). The compiled extension now contains only `SchemaDiffEngine`.
+- `lunarphase.core.state` (`PyStateTracker`, `RustStateTracker`, `HAS_RUST_CORE`, `create_state_tracker`), and `RustQueryCompiler` / `HAS_RUST_COMPILER` in `lunarphase.core.model` and `lunarphase.query.builder`.
+- The unused `pydantic` dependency. It is now an optional extra: `pip install "lunarphase-orm[pydantic]"`.
 
 ### CI
 

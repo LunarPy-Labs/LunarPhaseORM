@@ -8,8 +8,6 @@ from decimal import Decimal
 from functools import partial
 from typing import TYPE_CHECKING, Any, Callable, Dict, Generic, List, Optional, Tuple, Type, TypeVar, Union
 
-from lunarphase._deprecation import warn_deprecated
-from lunarphase._rust import rust_attr
 from lunarphase.core.ast import (
     LIKE_OPERATORS,
     Aggregate,
@@ -35,20 +33,6 @@ from lunarphase.db.engine import get_engine
 
 if TYPE_CHECKING:
     from lunarphase.core.model import Model  # noqa: F401
-
-# Deprecated: SQL is built in Python. Per statement the Rust QueryCompiler
-# measured ~3x slower, because converting the arguments across the FFI costs
-# more than the work (see BENCHMARK.md).
-if TYPE_CHECKING:
-    RustQueryCompiler: Any
-    HAS_RUST_COMPILER: bool
-else:
-    def __getattr__(name: str) -> Any:
-        if name not in ("RustQueryCompiler", "HAS_RUST_COMPILER"):
-            raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-        warn_deprecated(f"lunarphase.query.builder.{name}", "SQL is built in Python")
-        compiler = rust_attr("QueryCompiler")
-        return compiler if name == "RustQueryCompiler" else compiler is not None
 
 T = TypeVar("T", bound="Model")
 

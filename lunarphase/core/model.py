@@ -12,27 +12,11 @@ from typing import (
     cast,
 )
 
-from lunarphase._deprecation import warn_deprecated
-from lunarphase._rust import rust_attr
 from lunarphase.core.fields import DateTimeField, FieldDescriptor, Index, JSONField, PrimaryKeyField, _utc_now
 from lunarphase.core.relations import _SiblingGroup, attach_siblings
 from lunarphase.core.uow import _in_atomic_commit, current_unit_of_work
 from lunarphase.db.engine import DatabaseEngine, get_engine
 from lunarphase.query.builder import QueryBuilder
-
-# Deprecated: SQL is built in Python. Per statement the Rust QueryCompiler
-# measured ~3x slower, because converting the arguments across the FFI costs
-# more than the work (see BENCHMARK.md).
-if TYPE_CHECKING:
-    RustQueryCompiler: Any
-    HAS_RUST_COMPILER: bool
-else:
-    def __getattr__(name: str) -> Any:
-        if name not in ("RustQueryCompiler", "HAS_RUST_COMPILER"):
-            raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-        warn_deprecated(f"lunarphase.core.model.{name}", "SQL is built in Python")
-        compiler = rust_attr("QueryCompiler")
-        return compiler if name == "RustQueryCompiler" else compiler is not None
 
 M = TypeVar("M", bound="Model")
 

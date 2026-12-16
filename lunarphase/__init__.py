@@ -28,7 +28,7 @@ from lunarphase.query.batcher import DeferredAutoBatcher
 from lunarphase.migrations.runner import MigrationRunner
 from lunarphase.seeding import Factory, Seeder
 
-__version__ = "0.2.0"
+__version__ = "1.0.0"
 __all__ = [
     "Model",
     "ModelBase",

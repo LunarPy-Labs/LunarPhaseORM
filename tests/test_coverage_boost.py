@@ -3,11 +3,9 @@ import pytest_asyncio
 import sys
 import os
 from unittest.mock import patch
-from lunarphase.core.state import _PyStateTracker as PyStateTracker, _create_state_tracker as create_state_tracker
 import lunarphase.query.builder as qb_module
 import lunarphase.migrations.diff as diff_module
 import lunarphase.core.model as model_module
-import lunarphase.core.state as state_module
 from lunarphase import (
     Model,
     PrimaryKeyField,
@@ -71,28 +69,6 @@ async def fresh_engine(tmp_path):
     engine = create_engine(f"sqlite:///{db_file}")
     yield engine
     await engine.disconnect()
-
-@pytest.mark.asyncio
-async def test_pystate_tracker_fallback():
-    tracker = PyStateTracker()
-    tracker.set_initial_state({"a": 1, "b": "hello"})
-    assert not tracker.is_dirty()
-    assert tracker.dirty_fields() == []
-
-    tracker.set_field("a", 2)
-    assert tracker.is_dirty()
-    assert tracker.dirty_fields() == ["a"]
-    assert tracker.get_dirty_changes() == {"a": 2}
-
-    assert tracker.get_field("b") == "hello"
-    assert tracker.get_current_dict() == {"a": 2, "b": "hello"}
-
-    tracker.hydrate_snapshot()
-    assert not tracker.is_dirty()
-
-    with patch.object(state_module, "_HAS_RUST_CORE", False):
-        py_tr = create_state_tracker()
-        assert isinstance(py_tr, PyStateTracker)
 
 @pytest.mark.asyncio
 async def test_has_one_relationship(fresh_engine):

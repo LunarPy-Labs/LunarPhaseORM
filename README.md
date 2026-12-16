@@ -185,9 +185,9 @@ LunarPhaseORM is developed in structured milestone phases. Core phases 1 through
 
 - ✅ **Phases 1 - 5 (Completed - v0.1.0)**: Core Descriptors, Multi-driver Async Engines, N+1 Auto-Batching, Rust Snapshot Isolation & Dirty Tracking, CLI Auto-Migrations.
 - 🔷 **Phase 6 (Sep - Oct 2026)**: Native Rust PostgreSQL/MySQL drivers (`sqlx`) & Connection Pool engine.
-- ✅ **Phase 7 (done, to be released as v0.3.0)**: Advanced query constructs (`OR` / `NOT`, `GROUP BY`, `HAVING`, set operations, CTEs) & JSON path query operators.
-- ✅ **Phase 8 (done, release pending)**: Framework integrations: request-scoped Unit of Work for FastAPI, Starlette, Litestar and Sanic, plus Pydantic v2 schemas.
-- 🚧 **Phase 9 (v1.0.0)**: Production readiness. Done: indexes and unique constraints, migrations that detect changed columns, SQL logging, type hints, seeders and factories, model hooks and soft deletes, many-to-many relations, nested eager loading and savepoints. Also: connection pool settings, read replicas, and a CI benchmark against SQLAlchemy and Tortoise ORM.
+- ✅ **Phase 7 (released in v1.0.0)**: Advanced query constructs (`OR` / `NOT`, `GROUP BY`, `HAVING`, set operations, CTEs) & JSON path query operators.
+- ✅ **Phase 8 (released in v1.0.0)**: Framework integrations: request-scoped Unit of Work for FastAPI, Starlette, Litestar and Sanic, plus Pydantic v2 schemas.
+- ✅ **Phase 9 (released in v1.0.0)**: Production readiness: indexes and unique constraints, migrations that detect changed columns, SQL logging, type hints, seeders and factories, model hooks and soft deletes, many-to-many relations, nested eager loading and savepoints. Also: connection pool settings, read replicas, and a CI benchmark against SQLAlchemy and Tortoise ORM.
 
 For full timeline details, research disclaimers, and milestone tracking, see [ROADMAP.md](ROADMAP.md).
 
@@ -197,7 +197,7 @@ For full timeline details, research disclaimers, and milestone tracking, see [RO
 
 For in-depth technical documentation, API references, and advanced usage patterns, read [DOCUMENTATION.md](DOCUMENTATION.md).
 For detailed empirical benchmark reports, execution speeds, and memory metrics, read [BENCHMARK.md](BENCHMARK.md).
-For release notes and upgrade instructions (including the breaking changes in 0.2.0), read [CHANGELOG.md](CHANGELOG.md).
+For release notes and upgrade instructions (including the breaking changes in 0.2.0 and 1.0.0), read [CHANGELOG.md](CHANGELOG.md).
 
 ---
 

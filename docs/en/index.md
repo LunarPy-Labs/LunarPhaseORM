@@ -91,7 +91,7 @@ pip install "lunarphase-orm[postgres]"    # adds PostgreSQL (asyncpg)
 pip install "lunarphase-orm[mysql]"       # adds MySQL (aiomysql)
 ```
 
-LunarPhaseORM needs Python 3.9 or newer. These docs describe version 0.3.0 and newer; check yours with `pip show lunarphase-orm`.
+LunarPhaseORM needs Python 3.9 or newer. These docs describe version 1.0.0 and newer; check yours with `pip show lunarphase-orm`.
 
 ---
 

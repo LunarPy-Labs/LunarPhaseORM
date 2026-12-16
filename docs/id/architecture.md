@@ -19,7 +19,6 @@ Halaman ini menjelaskan cara LunarPhaseORM menyimpan state model, mengubah baris
 +---------------------------------------------------------------+
 | Rust extension _lunarphase_rs (PyO3, abi3-py39):               |
 |   SchemaDiffEngine (migrations)                                |
-|   StateTracker / QueryCompiler / BatchAggregator (deprecated)  |
 +---------------------------------------------------------------+
 ```
 
@@ -39,7 +38,6 @@ Halaman ini menjelaskan cara LunarPhaseORM menyimpan state model, mengubah baris
 | `lunarphase.seeding` | Factory dan seeder | `Factory`, `Seeder` |
 | `lunarphase.integrations` | Schema Pydantic dan integrasi dengan framework web | `asgi`, `fastapi`, `litestar`, `sanic`, `pydantic` |
 | `lunarphase.cli` | Perintah `lunarphase` | `cli_entrypoint` |
-| `lunarphase.core.state` | State tracker yang sudah deprecated, dihapus di 1.0.0 | |
 
 ---
 
@@ -86,7 +84,7 @@ Engine yang dibuat dengan `replicas=[...]` menyimpan satu engine untuk setiap re
 `_lunarphase_rs` di-build dengan PyO3 terhadap ABI yang stabil (`abi3-py39`), jadi satu wheel bisa dipakai di CPython 3.9 dan yang lebih baru.
 
 - **`SchemaDiffEngine`** membandingkan metadata model dengan schema yang benar-benar ada di database untuk `lunarphase make:migration`.
-- **`StateTracker`**, **`QueryCompiler`**, dan **`BatchAggregator`** sudah **deprecated** dan akan dihapus di 1.0.0. ORM ini tidak lagi memakainya; membuat salah satunya memunculkan `DeprecationWarning`, begitu juga memakai `lunarphase.core.state` (`PyStateTracker`, `create_state_tracker`, ...) atau `RustQueryCompiler` / `HAS_RUST_COMPILER`.
+- Versi-versi sebelumnya juga menyertakan **`StateTracker`**, **`QueryCompiler`**, dan **`BatchAggregator`**. ORM ini berhenti memakainya, dan 1.0.0 menghapusnya, bersama `lunarphase.core.state` serta `RustQueryCompiler` / `HAS_RUST_COMPILER`.
   - Pengukuran menunjukkan bahwa melintasi batas Python/Rust di setiap akses atribut, atau untuk tugas kecil seperti menyusun string, memakan biaya lebih besar daripada yang dihematnya. Detailnya ada di BENCHMARK.md.
 
-Isi `LUNARPHASE_DISABLE_RUST=1` untuk berjalan tanpa extension. Semuanya, kecuali class-class Rust itu sendiri, punya implementasi Python murni, dan test suite berjalan di kedua mode.
+Isi `LUNARPHASE_DISABLE_RUST=1` untuk berjalan tanpa extension. `SchemaDiffEngine` punya pasangan versi Python murni, dan test suite berjalan di kedua mode.
