@@ -8,7 +8,9 @@ import sys
 
 import lunarphase
 from lunarphase import HasMany, IntegerField, JSONField, Model, StringField, create_engine
-from lunarphase.core.state import HAS_RUST_CORE
+from lunarphase._rust import rust_attr
+
+HAS_RUST_CORE = rust_attr("SchemaDiffEngine") is not None
 
 
 class Author(Model):

@@ -26,11 +26,13 @@
   - Field values are plain attributes: reading one takes about 0.03 µs, and an instance uses about 233 bytes.
   - Each model gets a generated hydrator that reads driver rows directly.
   - Each SQLite statement takes a single worker-thread round trip.
-- ⚡ **Zero N+1 in Loops**: Accessing a relation on one instance from a query result loads it for every instance in that result with a single `WHERE ... IN (...)` query ("sibling loading"). A plain `for author in authors: await author.posts` therefore runs 2 queries, not N+1. Concurrent access (`asyncio.gather`) is coalesced the same way, and `with_relations()` eager-loads up front.
+- ⚡ **Zero N+1 in Loops**: Accessing a relation on one instance from a query result loads it for every instance in that result with a single `WHERE ... IN (...)` query ("sibling loading"). A plain `for author in authors: await author.posts` therefore runs 2 queries, not N+1. Concurrent access (`asyncio.gather`) is coalesced the same way, and `with_relations("posts.comments")` eager-loads up front, nested relations included. Many-to-many relations (`BelongsToMany`) go through a pivot table, with `attach()` / `detach()` / `sync()`.
 - 🎯 **Precise Dirty Tracking**: `await user.save()` compares the attributes with a snapshot taken at load/save time, so the `UPDATE` covers only modified columns. In-place changes such as `user.tags.append(...)` are detected too, and when nothing changed no SQL runs at all.
 - 🛡️ **Type-Safe Query Builder**: Fluent API with native Python operator overloading (`User.age > 18`) producing AST query nodes cleanly.
-- 🔄 **Unit of Work & Session Transactions**: Guarantees object identity via `IdentityMap` and provides atomic transaction blocks (`async with session.begin()`) with automatic rollback on failure.
-- 🛠 **CLI Auto-Migration System**: Automated database schema diffing and reversible DDL script generation (`lunarphase make:migration`, `migrate`, `rollback`, `status`).
+- 🔄 **Unit of Work & Session Transactions**: Guarantees object identity via `IdentityMap` and provides atomic transaction blocks (`async with session.begin()`) with automatic rollback on failure. Nested `engine.transaction()` blocks are savepoints.
+- 🪝 **Model Hooks & Soft Deletes**: `before_save`, `after_create`, `before_delete`, ... as plain or `async` methods, and `SoftDeletes` models whose deleted rows stay in the table but out of every query.
+- 🌐 **Web Framework Integration**: FastAPI, Starlette, Litestar and Sanic. Each request gets its own Unit of Work, committed before the response is sent, and `Model.to_pydantic()` generates request/response schemas. See [Web Frameworks](docs/en/web-frameworks.md).
+- 🛠 **CLI Auto-Migration System**: Automated database schema diffing and reversible DDL script generation (`lunarphase make:migration`, `migrate`, `rollback`, `reset`, `refresh`, `fresh`, `status`, with Laravel-style batches), including `FOREIGN KEY` constraints with `ON DELETE CASCADE` / `SET NULL` / `RESTRICT` from `ForeignKeyField`, indexes and changed columns. Seeders and model factories fill the database (`make:seeder`, `db:seed`).
 
 ---
 
@@ -42,6 +44,10 @@ Install LunarPhaseORM from PyPI:
 pip install lunarphase-orm               # SQLite support (aiosqlite) included
 pip install "lunarphase-orm[postgres]"   # + asyncpg for PostgreSQL
 pip install "lunarphase-orm[mysql]"      # + aiomysql for MySQL
+pip install "lunarphase-orm[fastapi]"    # + FastAPI integration (includes Pydantic)
+pip install "lunarphase-orm[litestar]"   # + Litestar plugin
+pip install "lunarphase-orm[sanic]"      # + Sanic integration
+pip install "lunarphase-orm[pydantic]"   # + Model.to_pydantic() only
 ```
 
 Or build locally with **Maturin**:
@@ -53,6 +59,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install maturin
 maturin develop --extras test   # builds the Rust core + installs test dependencies
+# add ",test-integrations" to also run the FastAPI / Litestar / Sanic tests
 
 pytest --benchmark-disable                              # with the Rust core
 LUNARPHASE_DISABLE_RUST=1 pytest --benchmark-disable    # pure-Python fallback
@@ -155,9 +162,20 @@ lunarphase make:migration "create_users_table"
 # Apply pending migrations
 lunarphase migrate
 
-# Rollback last migration
-lunarphase rollback
+# Roll back the last batch (everything the last `migrate` applied)
+lunarphase rollback               # also: rollback --step 2, rollback --batch 3
+
+# Roll back everything / roll back and migrate again / drop every table and migrate
+lunarphase reset
+lunarphase refresh                # also: refresh --step 1
+lunarphase fresh                  # asks for confirmation; --force in scripts
+
+# Seeders in seeders/; db:seed runs DatabaseSeeder in one transaction
+lunarphase make:seeder DatabaseSeeder
+lunarphase db:seed                # also: --class UserSeeder; fresh --force --seed
 ```
+
+Laravel-style names work too: `migrate:rollback`, `migrate:reset`, `migrate:refresh`, `migrate:fresh`, `migrate:status`, `seed`.
 
 ---
 
@@ -167,9 +185,9 @@ LunarPhaseORM is developed in structured milestone phases. Core phases 1 through
 
 - ✅ **Phases 1 - 5 (Completed - v0.1.0)**: Core Descriptors, Multi-driver Async Engines, N+1 Auto-Batching, Rust Snapshot Isolation & Dirty Tracking, CLI Auto-Migrations.
 - 🔷 **Phase 6 (Sep - Oct 2026)**: Native Rust PostgreSQL/MySQL drivers (`sqlx`) & Connection Pool engine.
-- 🔷 **Phase 7 (Nov - Dec 2026)**: Advanced query constructs (`GROUP BY`, `HAVING`, CTEs) & JSON path query operators.
-- 🔷 **Phase 8 (Jan 2027)**: Framework integrations (`lunarphase-fastapi` middleware, Pydantic v2 auto-schemas).
-- 🔷 **Phase 9 (Feb - Mar 2027)**: SIMD JSON parsing (`simd-json`) & v1.0.0 Stable Release.
+- ✅ **Phase 7 (released in v1.0.0)**: Advanced query constructs (`OR` / `NOT`, `GROUP BY`, `HAVING`, set operations, CTEs) & JSON path query operators.
+- ✅ **Phase 8 (released in v1.0.0)**: Framework integrations: request-scoped Unit of Work for FastAPI, Starlette, Litestar and Sanic, plus Pydantic v2 schemas.
+- ✅ **Phase 9 (released in v1.0.0)**: Production readiness: indexes and unique constraints, migrations that detect changed columns, SQL logging, type hints, seeders and factories, model hooks and soft deletes, many-to-many relations, nested eager loading and savepoints. Also: connection pool settings, read replicas, and a CI benchmark against SQLAlchemy and Tortoise ORM.
 
 For full timeline details, research disclaimers, and milestone tracking, see [ROADMAP.md](ROADMAP.md).
 
@@ -179,7 +197,7 @@ For full timeline details, research disclaimers, and milestone tracking, see [RO
 
 For in-depth technical documentation, API references, and advanced usage patterns, read [DOCUMENTATION.md](DOCUMENTATION.md).
 For detailed empirical benchmark reports, execution speeds, and memory metrics, read [BENCHMARK.md](BENCHMARK.md).
-For release notes and upgrade instructions (including the breaking changes in 0.2.0), read [CHANGELOG.md](CHANGELOG.md).
+For release notes and upgrade instructions (including the breaking changes in 0.2.0 and 1.0.0), read [CHANGELOG.md](CHANGELOG.md).
 
 ---
 

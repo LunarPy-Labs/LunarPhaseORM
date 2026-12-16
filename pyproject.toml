@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "lunarphase-orm"
-version = "0.2.0"
+version = "1.0.0"
 description = "Smart, Async-Native, High-Performance Python & Rust Object-Relational Mapper"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -25,15 +25,38 @@ classifiers = [
 # MySQL 8's default caching_sha2_password auth needs `cryptography` without TLS.
 mysql = ["aiomysql>=0.2.0", "cryptography>=42"]
 postgres = ["asyncpg>=0.29.0"]
+# Web framework integrations. Minimum versions are the oldest ones the CI
+# "integrations" job tests (on Python 3.9).
+pydantic = ["pydantic>=2.0"]
+fastapi = ["fastapi>=0.100", "pydantic>=2.0"]
+litestar = ["litestar>=2.19"]
+sanic = ["sanic>=24.6"]
 test = [
+    "pydantic>=2.0",
     "pytest>=7.0",
     "pytest-asyncio>=0.24",
     "pytest-cov>=4.0",
     "pytest-benchmark>=4.0",
 ]
+# Frameworks for tests/test_*_integration.py (skipped when missing).
+test-integrations = [
+    "fastapi>=0.100",
+    "httpx>=0.24",
+    "litestar>=2.19",
+    "sanic>=24.6",
+    "sanic-testing>=24.6",
+    "starlette>=0.27",
+]
 
 [project.scripts]
 lunarphase = "lunarphase.cli.main:cli_entrypoint"
+
+[tool.mypy]
+# The oldest version mypy can target; the package itself supports Python 3.9.
+python_version = "3.10"
+files = ["lunarphase", "tests/typecheck"]
+# Optional drivers and web frameworks need not be installed.
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

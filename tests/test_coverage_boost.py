@@ -3,11 +3,9 @@ import pytest_asyncio
 import sys
 import os
 from unittest.mock import patch
-from lunarphase.core.state import PyStateTracker, create_state_tracker
 import lunarphase.query.builder as qb_module
 import lunarphase.migrations.diff as diff_module
 import lunarphase.core.model as model_module
-import lunarphase.core.state as state_module
 from lunarphase import (
     Model,
     PrimaryKeyField,
@@ -73,28 +71,6 @@ async def fresh_engine(tmp_path):
     await engine.disconnect()
 
 @pytest.mark.asyncio
-async def test_pystate_tracker_fallback():
-    tracker = PyStateTracker()
-    tracker.set_initial_state({"a": 1, "b": "hello"})
-    assert not tracker.is_dirty()
-    assert tracker.dirty_fields() == []
-
-    tracker.set_field("a", 2)
-    assert tracker.is_dirty()
-    assert tracker.dirty_fields() == ["a"]
-    assert tracker.get_dirty_changes() == {"a": 2}
-
-    assert tracker.get_field("b") == "hello"
-    assert tracker.get_current_dict() == {"a": 2, "b": "hello"}
-
-    tracker.hydrate_snapshot()
-    assert not tracker.is_dirty()
-
-    with patch.object(state_module, "HAS_RUST_CORE", False):
-        py_tr = create_state_tracker()
-        assert isinstance(py_tr, PyStateTracker)
-
-@pytest.mark.asyncio
 async def test_has_one_relationship(fresh_engine):
     await fresh_engine.execute("""
         CREATE TABLE IF NOT EXISTS users_has_one (
@@ -155,17 +131,16 @@ async def test_query_builder_python_fallback_and_methods(fresh_engine):
     await CategoryBuilder.create(name="Tech")
     await CategoryBuilder.create(name="Science")
 
-    with patch.object(qb_module, "HAS_RUST_COMPILER", False):
-        builder = CategoryBuilder.where(name="Tech").select("id", "name")
-        items = await builder.all()
-        assert len(items) == 1
-        assert items[0].name == "Tech"
+    builder = CategoryBuilder.where(name="Tech").select("id", "name")
+    items = await builder.all()
+    assert len(items) == 1
+    assert items[0].name == "Tech"
 
-        c = await CategoryBuilder.where(id=1).count()
-        assert c == 1
+    c = await CategoryBuilder.where(id=1).count()
+    assert c == 1
 
-        first_item = await CategoryBuilder.where(id=999).first()
-        assert first_item is None
+    first_item = await CategoryBuilder.where(id=999).first()
+    assert first_item is None
 
 @pytest.mark.asyncio
 async def test_model_methods_and_repr(fresh_engine):
@@ -186,16 +161,15 @@ async def test_model_methods_and_repr(fresh_engine):
     # Save non-dirty returns False
     assert await cat_created.save() is False
 
-    with patch.object(model_module, "HAS_RUST_COMPILER", False):
-        cat_fb = await CategoryModelTest.create(name="Books")
-        assert cat_fb.id is not None
+    cat_fb = await CategoryModelTest.create(name="Books")
+    assert cat_fb.id is not None
 
-        cat_fb.name = "Novels"
-        saved = await cat_fb.save()
-        assert saved is True
+    cat_fb.name = "Novels"
+    saved = await cat_fb.save()
+    assert saved is True
 
-        deleted = await cat_fb.delete()
-        assert deleted is True
+    deleted = await cat_fb.delete()
+    assert deleted is True
 
 @pytest.mark.asyncio
 async def test_migration_diff_python_fallback(fresh_engine):

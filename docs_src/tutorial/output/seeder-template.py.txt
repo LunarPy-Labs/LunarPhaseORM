@@ -1,0 +1,9 @@
+"""The seeder `lunarphase db:seed` runs."""
+from lunarphase import Seeder
+
+
+class DatabaseSeeder(Seeder):
+    async def run(self) -> None:
+        # Run other seeders, in order, by class name:
+        # await self.call("UserSeeder", "PostSeeder")
+        pass

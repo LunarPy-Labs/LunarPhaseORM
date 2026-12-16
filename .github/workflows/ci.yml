@@ -88,6 +88,48 @@ jobs:
       - name: cargo clippy
         run: cargo clippy --all-targets -- -D warnings
 
+  typecheck:
+    name: Type check (mypy)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+
+      # No build needed: mypy reads the sources. The optional drivers and
+      # frameworks are installed so their APIs are checked too.
+      - name: Install mypy and the optional dependencies
+        run: >-
+          python -m pip install mypy==2.4.1 typing_extensions aiosqlite asyncpg aiomysql
+          pydantic fastapi starlette litestar sanic
+
+      # Checks the package and tests/typecheck/usage.py, which pins the
+      # types user code sees (e.g. `await User.where(...).all()` is List[User]).
+      - name: mypy
+        run: mypy
+
+  docs:
+    name: Docs build (mkdocs --strict)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+
+      # Same requirements as Read the Docs. --strict fails on broken links
+      # and on missing snippet files (docs_src/).
+      - name: Install the docs requirements
+        run: python -m pip install -r docs/requirements.txt
+
+      - name: Build
+        run: mkdocs build --strict --site-dir "$RUNNER_TEMP/site"
+
   databases:
     name: Live MySQL & PostgreSQL
     runs-on: ubuntu-latest
@@ -145,10 +187,132 @@ jobs:
           python -m pip install --upgrade pip maturin
           maturin develop --release --extras test,mysql,postgres
 
-      - name: Run live database tests (Rust extension)
-        run: pytest tests/test_live_databases.py -v
+      # The whole suite: besides test_live_databases.py, the query fuzz tests
+      # and test_dialect_consistency.py also run against both servers.
+      - name: Run tests against MySQL & PostgreSQL (Rust extension)
+        run: pytest --benchmark-disable -rs
 
-      - name: Run live database tests (pure-Python fallback)
+      - name: Run tests against MySQL & PostgreSQL (pure-Python fallback)
         env:
           LUNARPHASE_DISABLE_RUST: "1"
-        run: pytest tests/test_live_databases.py -v
+        run: pytest --benchmark-disable -rs
+
+  integrations:
+    name: Web integrations (Python ${{ matrix.python-version }}, ${{ matrix.versions }} frameworks)
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest supported Python with the minimum framework versions
+          # declared in pyproject.toml, and a current Python with the newest
+          # releases.
+          - python-version: '3.9'
+            versions: oldest
+          - python-version: '3.13'
+            versions: newest
+    env:
+      CORE_INTEGRATION_TESTS: >-
+        tests/test_pydantic_schemas.py tests/test_asgi_integration.py
+        tests/test_fastapi_integration.py tests/test_sanic_integration.py
+        tests/test_docs_examples.py
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Create virtualenv
+        run: |
+          python -m venv .venv
+          echo "VIRTUAL_ENV=$GITHUB_WORKSPACE/.venv" >> "$GITHUB_ENV"
+          echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+
+      - name: Build Rust extension & install test and framework dependencies
+        run: |
+          python -m pip install --upgrade pip maturin
+          maturin develop --release --extras test,test-integrations
+
+      - name: Install the minimum framework versions
+        if: matrix.versions == 'oldest'
+        run: >-
+          pip install "pydantic==2.0.*" "fastapi==0.100.*" "starlette==0.27.*"
+          "sanic==24.6.*" "sanic-testing==24.6.*"
+
+      - name: Run integration tests
+        # Skipped tests would mean a framework failed to import: fail instead.
+        run: |
+          pip list | grep -iE "^(fastapi|httpx|litestar|pydantic|sanic|sanic-testing|starlette) "
+          if [ "${{ matrix.versions }}" = "newest" ]; then
+            tests="$CORE_INTEGRATION_TESTS tests/test_litestar_integration.py"
+          else
+            tests="$CORE_INTEGRATION_TESTS"
+          fi
+          pytest $tests -rs | tee pytest.log
+          if grep -qi "skipped" pytest.log; then
+            echo "::error::Integration tests were skipped"; exit 1
+          fi
+
+      # Litestar 2.19+ needs Pydantic 2.5+ when Pydantic is installed.
+      - name: Run Litestar tests with its minimum version
+        if: matrix.versions == 'oldest'
+        run: |
+          pip install "litestar==2.19.*" "pydantic==2.5.*"
+          pip list | grep -iE "^(litestar|pydantic) "
+          pytest tests/test_litestar_integration.py -rs | tee pytest.log
+          if grep -qi "skipped" pytest.log; then
+            echo "::error::Integration tests were skipped"; exit 1
+          fi
+
+  benchmarks:
+    name: Benchmarks vs other ORMs
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+
+      - name: Create virtualenv
+        run: |
+          python -m venv .venv
+          echo "VIRTUAL_ENV=$GITHUB_WORKSPACE/.venv" >> "$GITHUB_ENV"
+          echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+
+      - name: Build LunarPhaseORM & install the other ORMs
+        run: |
+          python -m pip install --upgrade pip maturin
+          maturin develop --release
+          pip install -r benchmarks/requirements-compare.txt
+
+      # Shared runners are noisy, so this job reports numbers and never fails
+      # on them; it fails only when a workload crashes. The table is shown on
+      # the run's summary page and the JSON is kept as an artifact.
+      - name: Compare with SQLAlchemy and Tortoise ORM
+        run: |
+          echo "### LunarPhaseORM vs other ORMs" >> "$GITHUB_STEP_SUMMARY"
+          python benchmarks/compare_orms.py --json-out orm-comparison.json | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the results
+        uses: actions/upload-artifact@v6
+        with:
+          name: orm-comparison
+          path: orm-comparison.json

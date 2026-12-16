@@ -1,0 +1,17 @@
+author_id: 3
+'Just for Fun' was written by Linus Torvalds
+Ada's posts: ['Notes on the Analytical Engine', 'Poetical Science']
+[lunarphase.sql] SELECT * FROM authors ORDER BY id ASC
+[lunarphase.sql] SELECT * FROM posts WHERE posts.author_id IN (?, ?, ?)  (1, 2, 3)
+Ada Lovelace wrote 2 posts
+Grace Hopper wrote 2 posts
+Linus Torvalds wrote 2 posts
+[lunarphase.sql] SELECT * FROM posts WHERE posts.published = ? ORDER BY id ASC  (True,)
+[lunarphase.sql] SELECT * FROM authors WHERE authors.id IN (?, ?, ?)  (1, 2, 3)
+Notes on the Analytical Engine - by Ada Lovelace
+The First Computer Bug - by Grace Hopper
+Why COBOL Reads Like English - by Grace Hopper
+Just for Fun - by Linus Torvalds
+Grace's posts: 2
+After adding one: 2
+After clearing the cache: 3

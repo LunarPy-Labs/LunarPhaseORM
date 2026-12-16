@@ -1,0 +1,18 @@
+"""
+Migration generated automatically by LunarPhaseORM
+Timestamp: 1796199783
+"""
+
+# SQLite tables this migration rebuilds; `lunarphase migrate` runs it with
+# foreign keys off and checks these tables before committing.
+SQLITE_REBUILT_TABLES = []
+
+async def upgrade(engine):
+    sql_statements = ['CREATE TABLE IF NOT EXISTS authors (id INTEGER PRIMARY KEY AUTOINCREMENT, name VARCHAR(255) NOT NULL, email VARCHAR(255) NOT NULL);', 'CREATE TABLE IF NOT EXISTS posts (id INTEGER PRIMARY KEY AUTOINCREMENT, title VARCHAR(255) NOT NULL, body VARCHAR(255), published BOOLEAN DEFAULT 0, author_id INTEGER NOT NULL REFERENCES authors (id) ON DELETE CASCADE);', 'CREATE UNIQUE INDEX uq_authors_email ON authors (email);']
+    for sql in sql_statements:
+        await engine.execute(sql)
+
+async def downgrade(engine):
+    sql_statements = ['DROP TABLE IF EXISTS posts;', 'DROP TABLE IF EXISTS authors;']
+    for sql in sql_statements:
+        await engine.execute(sql)

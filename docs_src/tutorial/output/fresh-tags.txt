@@ -1,0 +1,9 @@
+Dropped table: _lunarphase_migrations
+Dropped table: authors
+Dropped table: post_tags
+Dropped table: posts
+Dropped table: tags
+Applying migration: 1796199783_create_blog_tables.py
+Successfully applied: 1796199783_create_blog_tables.py (batch 1)
+Applying migration: 1796200670_add_tags_and_views.py
+Successfully applied: 1796200670_add_tags_and_views.py (batch 1)

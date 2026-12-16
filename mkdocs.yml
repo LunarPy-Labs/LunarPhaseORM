@@ -1,5 +1,5 @@
-site_name: LunarPhaseORM Documentation
-site_description: Technical manual and documentation for LunarPhaseORM Python & Rust hybrid ORM.
+site_name: LunarPhaseORM
+site_description: Learn and use LunarPhaseORM, an async ORM for Python with SQLite, PostgreSQL and MySQL.
 site_author: LunarPy-Labs
 
 repo_name: LunarPy-Labs/LunarPhaseORM
@@ -8,36 +8,142 @@ repo_url: https://github.com/LunarPy-Labs/LunarPhaseORM
 theme:
   name: material
   palette:
-    - scheme: slate
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
       primary: indigo
       accent: cyan
-    - scheme: default
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
       primary: indigo
       accent: cyan
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
   features:
+    - navigation.tabs
     - navigation.sections
-    - navigation.expand
     - navigation.top
-    - code.copy
+    - navigation.footer
+    - navigation.indexes
+    - content.code.copy
+    - content.tabs.link
+    - search.highlight
+
+plugins:
+  - search
+  - i18n:
+      docs_structure: folder
+      fallback_to_default: true
+      languages:
+        - locale: en
+          name: English
+          default: true
+          build: true
+        - locale: id
+          name: Bahasa Indonesia
+          build: true
+          site_description: Belajar dan memakai LunarPhaseORM, ORM async untuk Python dengan SQLite, PostgreSQL dan MySQL.
+          theme:
+            language: id
+          nav_translations:
+            Home: Beranda
+            Tutorial: Tutorial
+            1. Your first program: 1. Program pertamamu
+            2. Models and migrations: 2. Model dan migrasi
+            3. Create, read, update, delete: 3. Membuat, membaca, mengubah, menghapus
+            4. Finding data: 4. Mencari data
+            5. Relations between tables: 5. Relasi antar tabel
+            6. Changing your models: 6. Mengubah model
+            7. Transactions: 7. Transaksi
+            8. A web API with FastAPI: 8. API web dengan FastAPI
+            9. Testing and sample data: 9. Testing dan data contoh
+            10. Going to production: 10. Menuju production
+            Concepts: Konsep
+            How it works: Cara kerjanya
+            Glossary: Glosarium
+            Guides: Panduan
+            Connecting to a database: Terhubung ke database
+            Models and fields: Model dan field
+            Querying: Query
+            Relations: Relasi
+            Transactions and the Unit of Work: Transaksi dan Unit of Work
+            Migrations, seeders and the CLI: Migrasi, seeder, dan CLI
+            Web frameworks: Framework web
+            Database differences: Perbedaan antar database
+            Coming from: Pindah dari
+            Reference: Referensi
+            Cheat sheet: Cheat sheet
+            FAQ and troubleshooting: FAQ dan pemecahan masalah
+            Core architecture: Arsitektur inti
 
 markdown_extensions:
+  - abbr
+  - admonition
+  - attr_list
+  - def_list
+  - footnotes
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
   - pymdownx.highlight:
       anchor_linenums: true
   - pymdownx.inlinehilite
-  - pymdownx.snippets
-  - pymdownx.superfences
-  - tables
-  - footnotes
-  - admonition
+  - pymdownx.keys
+  - pymdownx.snippets:
+      # Code in the tutorial comes from docs_src/, which the test suite runs
+      # (tests/test_docs_examples.py), so the docs cannot drift from the code.
+      base_path: ["."]
+      check_paths: true
+      dedent_subsections: true
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.tasklist:
+      custom_checkbox: true
 
 nav:
-  - Overview: index.md
-  - Getting Started: getting-started.md
-  - Syntax Cheat Sheet: syntax-cheatsheet.md
-  - Core Architecture: architecture.md
-  - Models & Fields: models-and-fields.md
-  - Query Builder: query-builder.md
-  - Database Differences: database-differences.md
-  - Relations & Auto-Batching: relations-and-batching.md
-  - Unit of Work & Transactions: unit-of-work.md
-  - Migrations & CLI: migrations-cli.md
+  - Home: index.md
+  - Tutorial:
+      - tutorial/index.md
+      - 1. Your first program: tutorial/01-first-program.md
+      - 2. Models and migrations: tutorial/02-models-and-migrations.md
+      - 3. Create, read, update, delete: tutorial/03-crud.md
+      - 4. Finding data: tutorial/04-finding-data.md
+      - 5. Relations between tables: tutorial/05-relations.md
+      - 6. Changing your models: tutorial/06-changing-models.md
+      - 7. Transactions: tutorial/07-transactions.md
+      - 8. A web API with FastAPI: tutorial/08-web-api.md
+      - 9. Testing and sample data: tutorial/09-testing.md
+      - 10. Going to production: tutorial/10-production.md
+  - Guides:
+      - Connecting to a database: getting-started.md
+      - Models and fields: models-and-fields.md
+      - Querying: query-builder.md
+      - Relations: relations-and-batching.md
+      - Transactions and the Unit of Work: unit-of-work.md
+      - Migrations, seeders and the CLI: migrations-cli.md
+      - Web frameworks: web-frameworks.md
+      - Database differences: database-differences.md
+  - Coming from:
+      - Laravel: coming-from/laravel.md
+      - Django: coming-from/django.md
+      - SQLAlchemy: coming-from/sqlalchemy.md
+  - Reference:
+      - Cheat sheet: syntax-cheatsheet.md
+      - FAQ and troubleshooting: faq.md
+      - Core architecture: architecture.md
+  - Concepts:
+      - How it works: concepts/how-it-works.md
+      - Glossary: concepts/glossary.md

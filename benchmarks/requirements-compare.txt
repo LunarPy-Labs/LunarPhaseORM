@@ -1,0 +1,5 @@
+# ORMs that benchmarks/compare_orms.py compares LunarPhaseORM with.
+# Pinned so that results stay comparable from one CI run to the next.
+sqlalchemy[asyncio]==2.1.9
+tortoise-orm==1.1.9
+aiosqlite==0.22.1

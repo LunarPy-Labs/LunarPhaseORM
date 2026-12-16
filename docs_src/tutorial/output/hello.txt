@@ -1,0 +1,2 @@
+[{'greeting': 'Hello from the database!'}]
+Hello from the database!

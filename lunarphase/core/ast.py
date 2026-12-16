@@ -258,7 +258,7 @@ class JSONPath(Comparable, ASTNode):
     def __init__(self, field: Any, path: Sequence[Any] = (), alias: Optional[str] = None):
         self.field = field
         self.path: Tuple[Any, ...] = tuple(path)
-        self.alias = None
+        self.alias: Optional[str] = None
         if alias is not None:
             self._set_alias(alias)
 
@@ -328,7 +328,7 @@ class Aggregate(Comparable, ASTNode):
         self.func = func
         self.column = column
         self.distinct = distinct
-        self.alias = None
+        self.alias: Optional[str] = None
         if alias is not None:
             self._set_alias(alias)
 
@@ -418,6 +418,9 @@ class BinaryOp(Condition):
 
 class BooleanOp(Condition):
     """AND / OR of several conditions (nested ANDs/ORs of the same kind are flattened)."""
+
+    op: str
+    conditions: List[Condition]
 
     def __init__(self, op: str, conditions: Sequence[Condition]):
         if op not in ("AND", "OR"):

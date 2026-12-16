@@ -1,6 +1,6 @@
 # 📊 LunarPhaseORM Performance Benchmarks
 
-End-to-end measurements of the operations applications actually perform: reading and writing model attributes, hydrating query results, saving rows, and loading relations. The numbers come from [`benchmarks/orm_benchmark.py`](benchmarks/orm_benchmark.py), which you can run yourself.
+End-to-end measurements of the operations applications actually perform: reading and writing model attributes, hydrating query results, saving rows, and loading relations. The numbers come from [`benchmarks/orm_benchmark.py`](benchmarks/orm_benchmark.py) and, for the comparison with other ORMs, [`benchmarks/compare_orms.py`](benchmarks/compare_orms.py). You can run both yourself.
 
 ---
 
@@ -69,14 +69,56 @@ The speed-up is about 11× on in-memory SQLite. Against a networked database the
 
 Measured findings that changed the design:
 
-- **`StateTracker`.** Per instance, it used more memory than the pure-Python tracker (911 vs 587 bytes), and reads and writes were slower, because each one crossed the FFI boundary. It is still exported for compatibility, but `Model` no longer uses it.
-- **`QueryCompiler`.** Building a single `INSERT` statement took about 0.89 µs in Rust versus 0.29 µs in Python. Converting the arguments across the FFI boundary costs more than the work itself. INSERT/UPDATE/DELETE statements are now built in Python and cached.
-- **`BatchAggregator`.** Deduplicating 100,000 integer keys took 1.27 ms, against 1.16 ms for Python's built-in `set()`, which is also implemented in C. It is not used at runtime.
+- **`StateTracker`.** Per instance, it used more memory than the pure-Python tracker (911 vs 587 bytes), and reads and writes were slower, because each one crossed the FFI boundary. `Model` stopped using it, and 1.0.0 removed it.
+- **`QueryCompiler`.** Building a single `INSERT` statement took about 0.89 µs in Rust versus 0.29 µs in Python. Converting the arguments across the FFI boundary costs more than the work itself. INSERT/UPDATE/DELETE statements are now built in Python and cached. Removed in 1.0.0.
+- **`BatchAggregator`.** Deduplicating 100,000 integer keys took 1.27 ms, against 1.16 ms for Python's built-in `set()`, which is also implemented in C. It was not used at runtime. Removed in 1.0.0.
 - **`SchemaDiffEngine`.** Still used for migration diffs. It is not on a hot path.
 
 **Retracted figures.** Earlier versions of this document claimed 86% lower memory for `StateTracker` and a 38.8× speed-up for `BatchAggregator`. Both are withdrawn:
 - The memory figures came from `tracemalloc`, which cannot see memory allocated by Rust.
 - The `BatchAggregator` baseline was a Python `for` loop calling `set.add()`. That loop was timed under `tracemalloc`, and its timing also included building the key list. A fair baseline is a single `set(keys)` call.
+
+---
+
+## 4. ⚖️ Compared with other async ORMs
+
+[`benchmarks/compare_orms.py`](benchmarks/compare_orms.py) runs the same workloads with LunarPhaseORM, SQLAlchemy and Tortoise ORM, plus the same statements written by hand on `aiosqlite` as the floor. Every ORM uses SQLite in memory through `aiosqlite`, so the table compares the work each ORM adds on top of the same driver. Each ORM runs in its own process; each of the 5 repeats starts from an empty database, and the table shows the median.
+
+Measured on the machine above with CPython 3.13.11:
+
+| Workload | aiosqlite (no ORM) 0.22.1 | LunarPhaseORM 1.0.0 | SQLAlchemy 2.1.9 | Tortoise ORM 1.1.9 |
+|---|---:|---:|---:|---:|
+| Insert 1000 rows one by one, in one transaction | 28.6 ms | **35.1 ms** | 203.8 ms | 43.6 ms |
+| Insert 1000 rows with one bulk call | 1.2 ms | **5.1 ms** | 9.3 ms | 6.4 ms |
+| Load 1000 rows as objects | 0.7 ms | **1.3 ms** | 4.1 ms | 3.7 ms |
+| Fetch 500 rows by primary key, one query each | 14.2 ms | **20.9 ms** | 102.6 ms | 44.6 ms |
+| Change one field of 1000 loaded rows, save each one, in one transaction | 27.6 ms | **32.7 ms** | 173.7 ms | 38.4 ms |
+| Change one field of 1000 loaded rows, save them together | 0.7 ms | **4.4 ms** | 9.0 ms | 16.4 ms |
+| Load 100 authors with their 10 posts | 0.7 ms | **1.4 ms** | 5.5 ms | 3.9 ms |
+
+Lower is better; the fastest ORM is in bold.
+
+How each ORM is used, following its documentation:
+
+| Workload | LunarPhaseORM | SQLAlchemy | Tortoise ORM |
+|---|---|---|---|
+| Insert one by one | `create()` | `add()` + `flush()`, so each row is inserted and gets its id at once | `create()` |
+| Bulk insert | `bulk_create(dicts)` | `insert(Model).returning(Model)` with dicts | `bulk_create(objects)` |
+| Load rows | `all()` | `session.scalars(select(Model))` | `all()` |
+| By primary key | `where(id=...).first()` | `session.get()` in a new session | `get(id=...)` |
+| Update each | `save()` per object (changed column only) | `flush()` per object | `save()` per object (every column) |
+| Update together | `UnitOfWork` commit (or `bulk_update()`) | change the objects, then `commit()` | `bulk_update(objects, fields=["qty"])` |
+| Relations | `with_relations("posts")` | `selectinload(Author.posts)` | `prefetch_related("posts")` |
+
+SQLAlchemy uses `AsyncSession(expire_on_commit=False)`, as its asyncio documentation recommends. The "save them together" floor is one `executemany`.
+
+What the numbers show:
+
+- **Update together:** the unit of work commit groups the changed rows into one batched `UPDATE` (`executemany`), as SQLAlchemy's does, with less work per object: 3.7 µs on top of the driver, against 8.3 µs for SQLAlchemy. Tortoise's `bulk_update()` builds `CASE` statements. Before this batching, LunarPhaseORM needed 33.6 ms here, one statement per object.
+- **Saving rows one by one** (insert or update) is dominated by the driver: each statement is one round trip to aiosqlite's thread. SQLAlchemy additionally flushes its unit of work for every object.
+- Per row or query, LunarPhaseORM adds between 0.6 µs (loading a row) and 13 µs (a lookup by primary key) on top of the driver.
+
+The CI job "Benchmarks vs other ORMs" runs the script on every push and pull request (pinned versions in `benchmarks/requirements-compare.txt`) and shows the table on the run's summary page. Shared CI machines are noisy, so the job reports the numbers but never fails because of them.
 
 ---
 
@@ -86,6 +128,9 @@ Measured findings that changed the design:
 maturin develop --release --extras test
 python benchmarks/orm_benchmark.py          # Markdown table
 python benchmarks/orm_benchmark.py --json   # raw numbers
+
+pip install -r benchmarks/requirements-compare.txt
+python benchmarks/compare_orms.py           # compared with SQLAlchemy and Tortoise ORM
 ```
 
 To get the "before" columns, check out commit `37c30c0` and run the same script against it. Use `LUNARPHASE_DISABLE_RUST=1` for the Python-tracker column.

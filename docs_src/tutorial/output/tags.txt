@@ -1,0 +1,9 @@
+Views: 0
+Tags of the bug post: ['history', 'hardware']
+Posts tagged 'history': ['The First Computer Bug', 'Why COBOL Reads Like English']
+Linked again: 0
+After detach: ['history']
+sync() changes: {'attached': [3, 2], 'detached': [1]}
+After sync: ['hardware', 'languages']
+Object in memory: 0
+Loaded again: 1

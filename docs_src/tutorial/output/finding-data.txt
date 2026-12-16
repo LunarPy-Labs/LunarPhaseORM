@@ -1,0 +1,14 @@
+Published: ['Notes on the Analytical Engine', 'The First Computer Bug', 'Why COBOL Reads Like English', 'Just for Fun']
+Drafts: ['Poetical Science', 'Git Internals']
+Grace's published posts: ['The First Computer Bug', 'Why COBOL Reads Like English']
+About bugs or Git: ['The First Computer Bug', 'Git Internals']
+id <= 2: [1, 2]
+In a list: ['Ada Lovelace', 'Linus Torvalds']
+Posts without a body: 6
+First three by title: ['Git Internals', 'Just for Fun', 'Notes on the Analytical Engine']
+Newest post: Git Internals
+Published count: 4
+Any drafts? True
+Page 2 of 2 (6 posts): ['Just for Fun', 'Git Internals']
+Published: 4
+Newest published: Just for Fun

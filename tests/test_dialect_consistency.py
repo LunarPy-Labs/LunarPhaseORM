@@ -1,4 +1,4 @@
-"""Edge cases of the cross-dialect options (see docs/database-differences.md).
+"""Edge cases of the cross-dialect options (see docs/en/database-differences.md).
 
 Runs on SQLite, plus MySQL / PostgreSQL when LUNARPHASE_TEST_*_URL is set.
 Where databases still differ by design (plain like() / == case and accent

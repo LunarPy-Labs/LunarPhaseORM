@@ -1,0 +1,9 @@
+200 {"id":1,"title":"Notes on the Analytical Engine","body":null,"published":true,"views":0,"author_id":1}
+404 {"detail":"Post not found"}
+201 {"id":7,"title":"Hello, API","body":null,"published":false,"views":0,"author_id":1}
+404 {"detail":"Author not found"}
+422
+200 {"id":7,"title":"Hello, API","body":null,"published":true,"views":0,"author_id":1}
+200 [{"id":1,"title":"Notes on the Analytical Engine","body":null,"published":true,"views":0,"author_id":1},{"id":3,"title":"The First Computer Bug","body":null,"published":true,"views":0,"author_id":2},{"id":4,"title":"Why COBOL Reads Like English","body":null,"published":true,"views":0,"author_id":2},{"id":5,"title":"Just for Fun","body":null,"published":true,"views":0,"author_id":3},{"id":7,"title":"Hello, API","body":null,"published":true,"views":0,"author_id":1}]
+204 
+404 {"detail":"Post not found"}
